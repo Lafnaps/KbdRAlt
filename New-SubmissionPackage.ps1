@@ -41,8 +41,17 @@ param(
     [string]$Configuration = 'Release',
     [string]$Platform      = 'x64',
 
-    # EV certificate thumbprint. Without it the CAB is built but left unsigned.
+    # EV certificate thumbprint, for tokens whose CSP can sign SHA-256 via signtool.
     [string]$Thumbprint,
+
+    # Sign through jsign over PKCS#11 instead of signtool. Required for a Rutoken ECP (see the
+    # comment at step 5). Prompts for the token PIN.
+    [switch]$TokenSign,
+    [string]$JsignJar     = (Join-Path $env:LOCALAPPDATA 'jsign\jsign-7.5.jar'),
+    [string]$Pkcs11Config = (Join-Path $env:LOCALAPPDATA 'jsign\rutoken-pkcs11.cfg'),
+    # DER of the signing certificate; lets jsign build the chain even when the token stores
+    # the certificate as a private object invisible before login.
+    [string]$CertFile     = (Join-Path $env:LOCALAPPDATA 'jsign\lafnaps-ev.cer'),
 
     [string]$TimestampUrl = 'http://timestamp.digicert.com',
 
@@ -295,22 +304,49 @@ if ($rootLevel) { throw "the CAB stores files outside the kbdralt\ subfolder, wh
 $storedNames | ForEach-Object { "   $_" }
 
 # --- 5. sign the CAB -------------------------------------------------------
-if ($Thumbprint) {
+# Two routes. signtool works when the certificate's key sits behind a CSP/KSP that can do
+# RSA over SHA-256 — SafeNet eTokens, most minidriver cards. It does NOT work with a
+# Rutoken ECP holding a key generated through PKCS#11: the Microsoft minidriver path answers
+# "the smart card cannot perform the requested operation", and the legacy "Aktiv ruToken
+# CSP v1.0" signs SHA-1 only (SHA-256 fails instantly with SignerSign() 0xC0000225). For
+# that token the route that works is jsign over PKCS#11, which signs CAB, PE and MSI with an
+# RFC 3161 timestamp. -TokenSign selects it; the PIN is asked for interactively and never
+# appears on a command line or in a log.
+if ($TokenSign) {
+    if (-not (Test-Path $JsignJar))   { throw "jsign not found at $JsignJar (-JsignJar to override)" }
+    if (-not (Test-Path $Pkcs11Config)) { throw "PKCS#11 config not found at $Pkcs11Config (-Pkcs11Config to override)" }
+    if (-not (Get-Command java -ErrorAction SilentlyContinue)) { throw "java not found on PATH (jsign needs a 64-bit JRE 11+)" }
+    $sec  = Read-Host -Prompt 'Token PIN' -AsSecureString
+    $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
+    $pin  = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
+    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+    try {
+        $jargs = @('-jar', $JsignJar, 'sign', '--storetype', 'PKCS11', '--keystore', $Pkcs11Config,
+                   '--storepass', $pin, '--alg', 'SHA-256', '--tsaurl', $TimestampUrl, '--tsmode', 'RFC3161', '--replace')
+        if ($CertFile) { $jargs += @('--certfile', $CertFile) }
+        $jargs += $cab
+        & java @jargs
+        if ($LASTEXITCODE -ne 0) { throw "jsign returned $LASTEXITCODE" }
+    } finally { $pin = $null; [GC]::Collect() }
+    & $signtool verify /pa /v $cab | Select-String 'Hash of file|Issued to|timestamped|Number of files'
+    "CAB signed (jsign / PKCS#11)."
+} elseif ($Thumbprint) {
     & $signtool sign /fd SHA256 /tr $TimestampUrl /td SHA256 /sha1 $Thumbprint $cab
     if ($LASTEXITCODE -ne 0) { throw "signtool returned $LASTEXITCODE" }
     & $signtool verify /pa /v $cab | Select-String 'Issued to|Number of files'
-    "CAB signed."
+    "CAB signed (signtool)."
 } else {
     @"
 
-The CAB was built but NOT signed — no -Thumbprint was given.
-Plug in the EV token and run:
+The CAB was built but NOT signed.
 
-  & "$signtool" sign /fd SHA256 /tr $TimestampUrl /td SHA256 /sha1 <thumbprint> "$cab"
+Rutoken / PKCS#11 token (interactive PIN prompt):
+  .\New-SubmissionPackage.ps1 -TokenSign
 
-Find the thumbprint in certmgr.msc, or with
-  Get-ChildItem Cert:\CurrentUser\My | Format-List Subject,Thumbprint
-The timestamp (/tr) is mandatory: without it the signature dies with the certificate.
+Any token whose CSP can sign SHA-256 (SafeNet etc.):
+  .\New-SubmissionPackage.ps1 -Thumbprint <sha1 thumbprint>
+
+The timestamp is mandatory either way: without it the signature dies with the certificate.
 "@
 }
 
