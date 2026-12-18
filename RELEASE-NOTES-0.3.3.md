@@ -1,6 +1,4 @@
-# KbdRAlt 0.3.3 · Windows 11 x64 testing preview
-
-The driver now has a Microsoft attestation signature. Install it once, restart Windows, then edit your keyboard settings live. The profile editor can also run on its own.
+This preview for Windows 11 x64 lets you remap keys and try changes for 15 seconds. After installing the driver and restarting Windows once, you can change bindings without rebooting.
 
 | Choose a download | Contents |
 | --- | --- |
@@ -8,7 +6,9 @@ The driver now has a Microsoft attestation signature. Install it once, restart W
 | [**KbdRAlt-Editor-0.3.3-ui.6-win-x64.zip**](https://github.com/Lafnaps/KbdRAlt/releases/download/v0.3.3/KbdRAlt-Editor-0.3.3-ui.6-win-x64.zip) | Portable editor, simulator, key probe and example set. Try it without installing the driver. |
 | [SHA256SUMS.txt](https://github.com/Lafnaps/KbdRAlt/releases/download/v0.3.3/SHA256SUMS.txt) | SHA-256 checksums for both archives |
 
-![KbdRAlt editor with Right Alt, tap or hold Caps Lock, and a navigation layer](https://raw.githubusercontent.com/Lafnaps/KbdRAlt/v0.3.3/docs/images/bindings.png)
+<p align="center">
+  <a href="https://raw.githubusercontent.com/Lafnaps/KbdRAlt/v0.3.3/docs/images/bindings.png"><img src="https://raw.githubusercontent.com/Lafnaps/KbdRAlt/v0.3.3/docs/images/bindings.png" width="420" alt="KbdRAlt bindings for Right Alt, Caps Lock and the F11 navigation layer"></a>
+</p>
 
 ## Changes since 0.1.0
 
