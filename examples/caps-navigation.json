@@ -1,0 +1,55 @@
+{
+  "Version": 2,
+  "Name": "Caps Lock and navigation",
+  "Layers": [
+    "Base",
+    "Navigation"
+  ],
+  "Global": {
+    "Name": "All keyboards",
+    "Rules": [
+      {
+        "Key": "E0:38",
+        "Mode": "Chord",
+        "Output": "38 + 2A"
+      },
+      {
+        "Key": "3A",
+        "Mode": "TapHold",
+        "Output": "29",
+        "LongOutput": "3A",
+        "ThresholdMs": 450
+      },
+      {
+        "Key": "57",
+        "Mode": "Layer",
+        "TargetLayer": "Navigation"
+      },
+      {
+        "Layer": "Navigation",
+        "Key": "17",
+        "Mode": "Remap",
+        "Output": "E0:48"
+      },
+      {
+        "Layer": "Navigation",
+        "Key": "24",
+        "Mode": "Remap",
+        "Output": "E0:4B"
+      },
+      {
+        "Layer": "Navigation",
+        "Key": "25",
+        "Mode": "Remap",
+        "Output": "E0:50"
+      },
+      {
+        "Layer": "Navigation",
+        "Key": "26",
+        "Mode": "Remap",
+        "Output": "E0:4D"
+      }
+    ]
+  },
+  "Keyboards": []
+}

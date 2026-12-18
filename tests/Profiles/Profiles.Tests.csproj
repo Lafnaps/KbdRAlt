@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType><TargetFramework>net8.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../gui/Localization/Loc.cs" Link="Loc.cs"/>
+    <EmbeddedResource Include="../../gui/Localization/*.json" LogicalName="KbdRAlt.Locale.%(Filename).json" WithCulture="false"/>
+    <None Include="../../examples/caps-navigation.json" Link="caps-navigation.json" CopyToOutputDirectory="PreserveNewest"/>
+    <Compile Include="../../gui/Profiles/Keymap.cs" Link="Keymap.cs"/>
+    <Compile Include="../../gui/Profiles/Simulator.cs" Link="Simulator.cs"/>
+  </ItemGroup>
+</Project>

@@ -113,7 +113,7 @@ Export-Certificate -Cert $cert -FilePath $cerPath | Out-Null
 # install silently falls back to the driver's built-in rule. uninstall.ps1 and RECOVERY.md
 # matter more than that: needing them is exactly the situation where you cannot go and
 # fetch the rest of the archive.
-foreach ($s in 'deploy.ps1', 'uninstall.ps1', 'Set-KbdRAltRules.ps1', 'RECOVERY.md', 'INSTALL.md') {
+foreach ($s in 'deploy.ps1', 'uninstall.ps1', 'Set-KbdRAltRules.ps1', 'ScancodeMap.ps1', 'RECOVERY.md', 'INSTALL.md') {
     $src = Join-Path $root $s
     if (Test-Path $src) { Copy-Item $src $pkgDir }
     else { Write-Warning "$s not found next to this script — the package will be missing it" }

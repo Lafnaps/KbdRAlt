@@ -30,10 +30,10 @@
       Single source of truth for the driver version. It feeds BOTH the VERSIONINFO
       resource in kbdralt.rc and the INF's DriverVer directive, so the two can never
       drift apart. Override from the command line for a release build:
-          msbuild ... /p:KbdRAltVersion=0.2.0.0
+          msbuild ... /p:KbdRAltVersion=0.3.3.0
       Must be four numeric components: DriverVer accepts nothing else.
     -->
-    <KbdRAltVersion Condition="'$(KbdRAltVersion)'==''">0.1.0.0</KbdRAltVersion>
+    <KbdRAltVersion Condition="'$(KbdRAltVersion)'==''">0.3.3.0</KbdRAltVersion>
     <!--
       Split into bare integers for the resource compiler. Parse() also validates the
       format: a malformed KbdRAltVersion fails the build here instead of silently
@@ -94,6 +94,10 @@
   <ItemGroup>
     <ClCompile Include="kbdralt.c" />
     <ClCompile Include="rules.c" />
+    <ClCompile Include="advanced.c" />
+    <ClCompile Include="gestures.c" />
+    <ClCompile Include="input.c" />
+    <ClCompile Include="profiles.c" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="kbdralt.rc" />

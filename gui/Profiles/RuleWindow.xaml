@@ -1,0 +1,61 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- Copyright (c) 2026 Lafnaps -->
+<Window FlowDirection="{DynamicResource UiFlow}" Language="{DynamicResource UiLanguage}"
+    x:Class="KbdRAlt.Config.Profiles.RuleWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="clr-namespace:KbdRAlt.Config.Profiles"
+    Foreground="{DynamicResource Ink}" FontSize="14" FontFamily="Segoe UI" UseLayoutRounding="True"
+    TextOptions.TextFormattingMode="Display" Title="{DynamicResource Ui.BindingTitle}" Width="640" MinWidth="530" MinHeight="410"
+    SizeToContent="Height" WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Background="{DynamicResource Dialog}">
+  <Window.Resources>
+    <ResourceDictionary Source="Theme.xaml"/>
+  </Window.Resources>
+  <DockPanel Background="{DynamicResource Dialog}">
+    <StackPanel DockPanel.Dock="Top" Margin="24,18,24,16">
+      <TextBlock Name="Heading" Style="{StaticResource Title}"/>
+      <TextBlock Name="Scope" Style="{StaticResource Note}" Margin="0,3,0,0" MaxHeight="38" TextTrimming="CharacterEllipsis"/>
+    </StackPanel>
+    <Border DockPanel.Dock="Bottom" Background="{DynamicResource Panel}" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Line}" Padding="24,16">
+      <StackPanel>
+        <TextBlock Style="{StaticResource Note}" Margin="0,0,0,10" Text="{DynamicResource Ui.DoneHint}"/>
+        <TextBlock Name="Problem" Foreground="{DynamicResource Alert}" Visibility="Collapsed" Margin="0,0,0,12" AutomationProperties.LiveSetting="Assertive"/>
+        <DockPanel>
+          <Button DockPanel.Dock="Right" Name="Done" Style="{StaticResource Primary}" Click="Accept" IsDefault="True"
+                  ToolTip="{DynamicResource Ui.DoneHint}"/>
+          <Button DockPanel.Dock="Right" Content="{DynamicResource Ui.Cancel}" IsCancel="True" Margin="0,0,8,0"/>
+          <Button Name="Delete" Foreground="{DynamicResource Alert}" HorizontalAlignment="Left" Content="{DynamicResource Ui.Delete}" Click="Delete_Click"
+                  ToolTip="{DynamicResource Ui.DeleteHint}"/>
+        </DockPanel>
+      </StackPanel>
+    </Border>
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="24,0,24,20">
+      <StackPanel>
+        <Border Style="{StaticResource Card}">
+          <local:KeyField x:Name="Input"/>
+        </Border>
+        <Border Style="{StaticResource Card}" Margin="0,12,0,0">
+          <StackPanel>
+            <TextBlock Text="{DynamicResource Ui.Action}" Style="{StaticResource Label}"/>
+            <ComboBox Name="Mode" SelectedValuePath="Key" DisplayMemberPath="Value" SelectionChanged="ModeChanged"
+                      AutomationProperties.Name="{DynamicResource Ui.Action}"/>
+            <TextBlock Name="Hint" Style="{StaticResource Note}" Margin="0,8,0,0"/>
+            <local:KeyField x:Name="Output" Margin="0,16,0,0"/>
+            <local:KeyField x:Name="Hold" Margin="0,16,0,0"/>
+            <DockPanel Name="Threshold" Margin="0,16,0,0">
+              <TextBlock Text="{DynamicResource Ui.Threshold}" FontWeight="SemiBold" Margin="0,0,14,0"/>
+              <TextBox FlowDirection="LeftToRight" Name="Delay" Width="88" MaxLength="4" AutomationProperties.Name="{DynamicResource Ui.ThresholdMs}"/>
+              <TextBlock Style="{StaticResource Note}" Margin="10,0,0,0" Text="{DynamicResource Ui.Range}"/>
+            </DockPanel>
+            <StackPanel Name="Switch" Margin="0,16,0,0">
+              <TextBlock Text="{DynamicResource Ui.Activate}" Style="{StaticResource Label}"/>
+              <ComboBox Name="Target" SelectedValuePath="Key" DisplayMemberPath="Value" AutomationProperties.Name="{DynamicResource Ui.Target}"/>
+            </StackPanel>
+          </StackPanel>
+        </Border>
+        <TextBlock Margin="4,12,4,0" Style="{StaticResource Note}"
+            Text="{DynamicResource Ui.SourceHelp}"/>
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</Window>

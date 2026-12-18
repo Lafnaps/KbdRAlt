@@ -14,18 +14,16 @@
     e.g. 38, E0:38, 3A, 29.
 
     Modes:
-        chord — the press and every auto-repeat are swallowed; on release the whole
-                sequence is emitted at once (makes in order, breaks in reverse)
+        chord — driver 0.3.3 and later emits the full sequence on the first press
+                (makes in order, breaks in reverse). Repeats and release are ignored.
+                Older drivers emit the sequence on release.
         remap — plain key-for-key substitution, exactly one output
 
     Examples:
         'E0:38 = chord : 38,2A'   right Alt -> LAlt+LShift chord
         '3A    = remap : 29'      CapsLock  -> `
 
-    IMPORTANT: the driver reads the table ONCE, in DriverEntry. So
-    `pnputil /restart-device` will NOT pick up changes — it restarts the device while
-    the driver stays loaded with the old table. A REBOOT is required (or unloading the
-    driver, which only happens when every keyboard is stopped).
+    Version 0.2 reloads settings after all keys are released.
 
     Requires administrator rights to write.
 #>
@@ -36,6 +34,7 @@ param(
     [Parameter(Mandatory)]
     [string[]]$Rule,
 
+    [ValidateLength(1,199)][string]$DeviceInstanceId,
     [switch]$WhatIfOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -141,15 +140,12 @@ if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
 
 $key = 'HKLM:\SYSTEM\CurrentControlSet\Services\kbdralt\Parameters'
 if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
-Set-ItemProperty -Path $key -Name 'Rules' -Value $blob -Type Binary
-
-"written to $key\Rules"
-@"
-
-The driver reads the table in DriverEntry, so a REBOOT is required.
-pnputil /restart-device is not enough: the device restarts but the driver stays
-loaded with the old table.
-
-To reset to the built-in rule (right Alt -> Alt+Shift):
-  Remove-ItemProperty -Path '$key' -Name Rules
-"@
+if ((Get-ItemProperty -LiteralPath $key -Name ActiveGeneration -ErrorAction SilentlyContinue).ActiveGeneration -is [byte[]]) {
+    $descriptor=(Get-Item -LiteralPath $key).GetValue('ActiveGeneration')
+    if ($descriptor.Length -eq 32 -and [guid]::new([byte[]]$descriptor[0..15]) -ne [guid]::Empty) {
+        throw 'A v2 generation is active. Use Set-KbdRAltProfile.ps1 or the five-mode editor.'
+    }
+}
+$target=if ($DeviceInstanceId) {"Device:$DeviceInstanceId"} else {'Rules'}
+Set-ItemProperty -Path $key -Name $target -Value $blob -Type Binary
+"Saved $target. Version 0.2 applies the profile after all keys have been released."

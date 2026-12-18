@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../gui/Localization/Loc.cs" Link="Loc.cs"/>
+    <EmbeddedResource Include="../../gui/Localization/*.json" LogicalName="KbdRAlt.Locale.%(Filename).json" WithCulture="false"/>
+    <Compile Include="../../gui/KeyProbe/ProbeTrial.cs" Link="ProbeTrial.cs"/>
+    <Compile Include="../../gui/KeyProbe/M4ReleaseTrial.cs" Link="M4ReleaseTrial.cs"/>
+    <Compile Include="../../gui/KeyProbe/RawProbe.cs" Link="RawProbe.cs"/>
+    <Compile Include="../../gui/KeyProbe/GHelperTail.cs" Link="GHelperTail.cs"/>
+  </ItemGroup>
+</Project>

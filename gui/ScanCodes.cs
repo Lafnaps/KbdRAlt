@@ -3,86 +3,64 @@
 
 namespace KbdRAlt.Config;
 
-/// <summary>
-/// Names for set-1 scan codes, so the UI can say "Right Alt" instead of "E0:38".
-///
-/// Deliberately not exhaustive: it covers the keys people actually remap. Anything
-/// unknown is shown as a bare hex code, which is still perfectly usable.
-///
-/// Note these are physical key positions, not characters. Scan code 0x29 is the key
-/// left of "1" — backtick on a US layout, ё on a Russian one. The driver works in scan
-/// codes, so the UI does too rather than pretending to know the user's layout.
-/// </summary>
+/// <summary>Set 1 physical positions. Physical legends are hints, not generated text.</summary>
 public static class ScanCodes
 {
-    private static readonly Dictionary<(ushort, bool), string> Names = new()
-    {
-        [(0x01, false)] = "Esc",
-        [(0x0E, false)] = "Backspace",
-        [(0x0F, false)] = "Tab",
-        [(0x1C, false)] = "Enter",
-        [(0x1D, false)] = "Left Ctrl",
-        [(0x1D, true )] = "Right Ctrl",
-        [(0x2A, false)] = "Left Shift",
-        [(0x36, false)] = "Right Shift",
-        [(0x38, false)] = "Left Alt",
-        [(0x38, true )] = "Right Alt",
-        [(0x39, false)] = "Space",
-        [(0x3A, false)] = "CapsLock",
-        [(0x29, false)] = "Key left of 1 (` / ё)",
-        [(0x0C, false)] = "Minus",
-        [(0x0D, false)] = "Equals",
-        [(0x1A, false)] = "Left bracket",
-        [(0x1B, false)] = "Right bracket",
-        [(0x27, false)] = "Semicolon",
-        [(0x28, false)] = "Quote",
-        [(0x2B, false)] = "Backslash",
-        [(0x33, false)] = "Comma",
-        [(0x34, false)] = "Period",
-        [(0x35, false)] = "Slash",
-        [(0x56, false)] = "ISO key (102nd)",
-        [(0x5B, true )] = "Left Win",
-        [(0x5C, true )] = "Right Win",
-        [(0x5D, true )] = "Menu",
-        [(0x46, false)] = "ScrollLock",
-        [(0x45, false)] = "NumLock",
-        [(0x52, true )] = "Insert",
-        [(0x53, true )] = "Delete",
-        [(0x47, true )] = "Home",
-        [(0x4F, true )] = "End",
-        [(0x49, true )] = "Page Up",
-        [(0x51, true )] = "Page Down",
-        [(0x48, true )] = "Up",
-        [(0x50, true )] = "Down",
-        [(0x4B, true )] = "Left",
-        [(0x4D, true )] = "Right",
-        [(0x1C, true )] = "Numpad Enter",
-        [(0x35, true )] = "Numpad /",
-        [(0x37, false)] = "Numpad *",
-        [(0x4A, false)] = "Numpad -",
-        [(0x4E, false)] = "Numpad +",
-    };
+    private static string language="";
+    private static Dictionary<int,string> names = new();
+    private static Dictionary<int,string> Names {
+        get {
+            if(language!=Loc.Code) { names=Build(); language=Loc.Code; }
+            return names;
+        }
+    }
 
-    static ScanCodes()
-    {
-        // Letter and digit rows, by physical position on a US layout.
-        const string row1 = "QWERTYUIOP";
-        for (int i = 0; i < row1.Length; i++) Names[((ushort)(0x10 + i), false)] = $"{row1[i]} key";
-        const string row2 = "ASDFGHJKL";
-        for (int i = 0; i < row2.Length; i++) Names[((ushort)(0x1E + i), false)] = $"{row2[i]} key";
-        const string row3 = "ZXCVBNM";
-        for (int i = 0; i < row3.Length; i++) Names[((ushort)(0x2C + i), false)] = $"{row3[i]} key";
-        const string digits = "1234567890";
-        for (int i = 0; i < digits.Length; i++) Names[((ushort)(0x02 + i), false)] = $"{digits[i]} key";
-        for (int i = 0; i < 10; i++) Names[((ushort)(0x3B + i), false)] = $"F{i + 1}";
-        Names[(0x57, false)] = "F11";
-        Names[(0x58, false)] = "F12";
+    private static Dictionary<int,string> Build() {
+        var labels = new Dictionary<int,string>
+        {
+            [0x138]=Loc.T("RightAlt"), [0x38]=Loc.T("LeftAlt"), [0x2A]=Loc.T("LeftShift"), [0x36]=Loc.T("RightShift"),
+            [0x1D]=Loc.T("LeftCtrl"), [0x11D]=Loc.T("RightCtrl"), [0x15B]=Loc.T("LeftWin"), [0x15C]=Loc.T("RightWin"),
+            [0x3A]="Caps Lock", [0x29]=Loc.T("Grave"), [0x39]=Loc.T("Space"), [0x01]="Esc", [0x0F]="Tab",
+            [0x0E]="Backspace", [0x1C]="Enter", [0x15D]=Loc.T("Menu"), [0x137]="Print Screen",
+            [0x46]="Scroll Lock", [0x152]="Insert", [0x153]="Delete", [0x147]="Home", [0x14F]="End",
+            [0x149]="Page Up", [0x151]="Page Down", [0x148]=Loc.T("Up"), [0x150]=Loc.T("Down"),
+            [0x14B]=Loc.T("Left"), [0x14D]=Loc.T("Right"), [0x0C]=Loc.T("Minus"), [0x0D]=Loc.T("Equals"),
+            [0x1A]=Loc.T("BracketLeft"), [0x1B]=Loc.T("BracketRight"), [0x27]=Loc.T("Semicolon"), [0x28]=Loc.T("Quote"), [0x2B]="\\",
+            [0x33]=Loc.T("Comma"), [0x34]=Loc.T("Period"), [0x35]=Loc.T("Slash"), [0x56]="ISO 102",
+            [0x45]="Num Lock", [0x11C]="Num Enter", [0x135]="Num /", [0x37]="Num *", [0x4A]="Num −",
+            [0x4E]="Num +", [0x53]="Num .", [0x120]=Loc.T("Mute"), [0x12E]=Loc.T("Quieter"), [0x130]=Loc.T("Louder"),
+            [0x122]=Loc.T("Play"), [0x124]=Loc.T("Stop"), [0x110]=Loc.T("Prev"), [0x119]=Loc.T("Next"),
+            [0x121]=Loc.T("Calculator"), [0x16B]=Loc.T("Computer"), [0x16C]=Loc.T("Mail")
+        };
+
+        void Row(int first, string latin, string ru, string[] ar) {
+            for (int i=0; i<latin.Length; i++)
+                labels[first+i]=Loc.Code switch {
+                    "ru"=>$"{latin[i]} / {ru[i]}", "ar"=>$"{latin[i]} / {ar[i]}",
+                    _=>latin[i].ToString()
+                };
+        }
+        Row(0x10,"QWERTYUIOP","ЙЦУКЕНГШЩЗ",["ض","ص","ث","ق","ف","غ","ع","ه","خ","ح"]);
+        Row(0x1E,"ASDFGHJKL","ФЫВАПРОЛД",["ش","س","ي","ب","ل","ا","ت","ن","م"]);
+        Row(0x2C,"ZXCVBNM","ЯЧСМИТЬ",["ئ","ء","ؤ","ر","لا","ى","ة"]);
+        int[] pad = [0x52,0x4F,0x50,0x51,0x4B,0x4C,0x4D,0x47,0x48,0x49];
+        for (int i=0; i<10; i++) {
+            labels[2+i]=((i+1)%10).ToString();
+            labels[pad[i]]=$"Num {i}";
+            labels[0x3B+i]=$"F{i+1}";
+        }
+        labels[0x57]="F11"; labels[0x58]="F12";
+        for (int i=0; i<11; i++) labels[0x64+i]=$"F{i+13}";
+        labels[0x76]="F24";
+        return labels;
     }
 
     public static string? NameOf(ushort scan, bool extended)
-        => Names.TryGetValue((scan, extended), out var n) ? n : null;
+        => Names.GetValueOrDefault(scan + (extended ? 256 : 0));
 
-    /// <summary>Keys offered in the "add output" picker, in a sensible order.</summary>
+    internal static IEnumerable<KeyRef> All => Names.Keys.Select(k => new KeyRef((ushort)(k & 255),k>=256));
+
+    // Common choices in the legacy editor.
     public static IEnumerable<KeyRef> CommonOutputs()
     {
         yield return new KeyRef(0x38, false);  // Left Alt

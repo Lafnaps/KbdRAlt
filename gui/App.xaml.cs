@@ -10,62 +10,62 @@ public partial class App : Application
 {
     protected override void OnStartup(StartupEventArgs e)
     {
-        // Elevated worker modes. The main window relaunches us with one of these when a
-        // write needs administrator rights, so the GUI itself never has to run elevated.
-        // Both modes write and exit without showing any window.
-        if (e.Args.Length >= 1 && e.Args[0] == "--apply-rules" && e.Args.Length >= 2)
+        if (e.Args.Length==0 || e.Args is ["--legacy" or "--editor-v2" or "--key-probe" or "--m4-release"])
         {
-            Environment.Exit(ApplyRulesAndExit(e.Args[1]));
-            return;
+            Language.Initialize();
+            Profiles.Appearance.Initialize();
         }
-        if (e.Args.Length >= 1 && e.Args[0] == "--reset-rules")
-        {
-            Environment.Exit(ResetRulesAndExit());
-            return;
+        if (e.Args is ["--legacy"]) {
+            base.OnStartup(e); new MainWindow().Show(); return;
         }
-
-        base.OnStartup(e);
-        new MainWindow().Show();
-    }
-
-    private static int ApplyRulesAndExit(string path)
-    {
-        try
-        {
-            var blob = File.ReadAllBytes(path);
-
-            // Never write something we cannot read back as valid: a corrupt temp file
-            // would otherwise become a rule table the driver silently rejects.
-            if (BlobSerializer.TryParse(blob, out var problem) is null)
-            {
-                MessageBox.Show($"The rule data did not validate and was not written.\n\n{problem}",
-                    "kbdralt", MessageBoxButton.OK, MessageBoxImage.Error);
-                return 2;
+        if (e.Args is ["--editor-v2"]) {
+            base.OnStartup(e); new Profiles.ProfileWindow().Show(); return;
+        }
+        if (e.Args is ["--generation", var operation, var revision, var filename]) {
+            try {
+                Profiles.ProfileStore.Apply(operation, Guid.Parse(revision), operation == "rollback" ? null : Profiles.ProfileStore.ReadFile(filename));
+                Shutdown(0);
+            } catch (Exception ex) {
+                Console.Error.WriteLine(ex.Message); Shutdown(1);
             }
-
-            SystemState.WriteBlob(blob);
-            return 0;
+            return;
         }
-        catch (Exception ex)
-        {
-            MessageBox.Show($"Could not write the rules.\n\n{ex.Message}",
-                "kbdralt", MessageBoxButton.OK, MessageBoxImage.Error);
-            return 1;
+        if (e.Args is ["--m4-release"]) {
+            base.OnStartup(e);
+            new KeyProbe.M4ReleaseWindow().Show();
+            return;
         }
-        finally
-        {
-            try { File.Delete(path); } catch { /* temp file, best effort */ }
+        if (e.Args is ["--key-probe"]) {
+            base.OnStartup(e);
+            new KeyProbe.KeyProbeWindow().Show();
+            return;
         }
-    }
-
-    private static int ResetRulesAndExit()
-    {
-        try { SystemState.DeleteBlob(); return 0; }
-        catch (Exception ex)
-        {
-            MessageBox.Show($"Could not remove the rules.\n\n{ex.Message}",
-                "kbdralt", MessageBoxButton.OK, MessageBoxImage.Error);
-            return 1;
+        if (e.Args.Length > 0) {
+            try {
+                if (e.Args is ["--reset-rules"]) {
+                    SystemState.Apply("reset", SystemState.Global, null);
+                } else if (e.Args is ["--apply-rules", var path]) {
+                    using var stream = File.OpenRead(path);
+                    if (stream.Length > Limits.HeaderSize + Limits.MaxRules * Limits.RuleSize)
+                        throw new ArgumentException("Rule table is too large.");
+                    var bytes = new byte[checked((int)stream.Length)];
+                    stream.ReadExactly(bytes);
+                    SystemState.Apply("save", SystemState.Global, bytes);
+                } else {
+                    if (e.Args.Length != 4 || e.Args[0] != "--profile") throw new ArgumentException("Unknown arguments.");
+                    var target = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(e.Args[2]));
+                    var blob = e.Args[3] == "-" ? null : Convert.FromBase64String(e.Args[3]);
+                    SystemState.Apply(e.Args[1], target, blob);
+                }
+                Environment.Exit(0);
+            } catch (Exception ex) {
+                MessageBox.Show(ex.Message, "KbdRAlt");
+                Environment.Exit(1);
+            }
+            return;
         }
+        base.OnStartup(e);
+        if (Profiles.ProfileStore.Boot != null || ServiceQuery.StateOf("kbdralt")==null) new Profiles.ProfileWindow().Show();
+        else new MainWindow().Show();
     }
 }

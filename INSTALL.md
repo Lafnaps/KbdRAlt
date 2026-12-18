@@ -1,182 +1,68 @@
-# Installing kbdralt from a release archive
+# Install KbdRAlt 0.3.3 on Windows 11 x64
 
-**Read this first: the release contains no installable driver.** `kbdralt.sys` is shipped
-unsigned. It will not load on a normally configured x64 Windows machine, and `pnputil`
-will refuse the package outright because there is no catalog. To run it you have to sign
-it yourself, with a certificate you generate, on a machine configured to accept that.
+Use **KbdRAlt-0.3.3-win-x64.zip** from the [v0.3.3 release](https://github.com/Lafnaps/KbdRAlt/releases/tag/v0.3.3). This testing package includes the driver, editor, installation scripts and a sample profile. GitHub's automatic source archives contain source code only.
 
-That is not an oversight. The alternative — publishing a signed catalog together with the
-project's own certificate and telling you to import it into your Trusted Root store —
-would make every machine that followed the instructions trust *anything* signed with a
-private key kept on someone else's computer, for the life of that certificate, with no
-revocation. Signing it yourself keeps that key yours.
+**Just exploring?** Open `KbdRAltConfig.exe --editor-v2` from a terminal in the extracted folder. You can try the [example](PROFILES-0.3.md) in the simulator without installing anything else if the .NET 8 Desktop Runtime x64 is present.
 
-A production build signed by Microsoft attestation needs no test signing and none of the
-steps below. It is not available yet; see *Signing* in [README.md](README.md).
+## Before installation
 
-**Do this on a virtual machine with a snapshot, or on a computer you are willing to
-reinstall.** A keyboard filter that misbehaves does not crash an application — it leaves
-the machine with no working keyboard. Read [RECOVERY.md](RECOVERY.md) *before* you start,
-not after.
+- Use a test machine or a VM with a checkpoint. A keyboard class filter affects every keyboard and can affect sign-in. Read [RECOVERY.md](RECOVERY.md) on another device first. Keep a working mouse and, if applicable, your BitLocker recovery key available.
+- Try **Left Alt + Left Shift**. The only fresh-install rule sends this shortcut when you press **Right Alt**. It switches input languages only when Windows is configured that way. If you type with AltGr, this default will replace that function. You can choose another key after setup.
+- A driver upgrade needs a restart. Export existing sets and note device links before updating. The installer preserves an active v2 set. A legacy v1 rule table can be replaced by the default rule. Back it up first.
+- This is a [Microsoft attestation-signed preview for testing](https://learn.microsoft.com/en-us/windows-hardware/drivers/dashboard/driver-signing-offerings). The driver requires no local certificate, WDK or test-signing mode. Leave security settings unchanged. The editor needs the [Microsoft .NET 8 Desktop Runtime x64](https://aka.ms/dotnet/8.0/windowsdesktop-runtime-win-x64.exe). The driver runs without the editor.
 
----
+## 1. Verify and extract
 
-## 0. Unblock the download
-
-Windows marks files that came from the internet, and PowerShell refuses to run marked
-scripts under the default execution policy. Right-click the downloaded `.zip` →
-**Properties** → tick **Unblock** → OK, *then* extract. If you already extracted it:
+In PowerShell, from the download folder, compute the archive hash and compare the entire value against **SHA256SUMS.txt** on the release page.
 
 ```powershell
-Get-ChildItem -Recurse | Unblock-File
+Get-FileHash .\KbdRAlt-0.3.3-win-x64.zip -Algorithm SHA256
 ```
 
-The scripts are not code-signed, so run them explicitly:
+Stop on a mismatch. After verification, extract all files to a new folder. Keep the directory structure intact. Use a location you trust, with no write access for other users. The PowerShell scripts and the editor do not have Authenticode signatures. If Windows blocks scripts, follow your administrator's policy.
+
+## 2. Check the package and machine
+
+Open **PowerShell as administrator** in the extracted folder containing `deploy.ps1`. Run these checks first.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\deploy.ps1 -WhatIfOnly
+Get-AuthenticodeSignature .\package\kbdralt.sys, .\package\kbdralt.cat |
+    Select-Object Status, @{Name='Signer'; Expression={$_.SignerCertificate.Subject}}
+.\deploy.ps1 -WhatIfOnly
 ```
 
-## 1. Preconditions
+Both files should show **Valid** and **Microsoft Windows Hardware Compatibility Publisher**. Check the filter list and proposed rules. Stop if the signature or the preflight fails, if another keyboard filter is present or if the mapping is unsuitable. Avoid `-Force`. An existing Windows Scancode Map can also change the driver's output. Review any warning before proceeding.
 
-Three separate gates have to be open before Windows will load a self-signed kernel driver.
-`deploy.ps1` checks all three and refuses to install if any is shut — installing anyway
-would rewrite your keyboard configuration and leave you with a driver that never loads.
-
-| Gate | How to open it |
-|---|---|
-| Test signing | `bcdedit /set {current} testsigning on`, then reboot |
-| Secure Boot | Disable in firmware. **See the warning below.** |
-| Memory Integrity (HVCI) | Windows Security → Device security → Core isolation → off, then reboot |
-
-> **Disabling Secure Boot will trigger a BitLocker recovery prompt on the next boot.**
-> Before you touch firmware settings, save your recovery key:
-> ```powershell
-> manage-bde -protectors -get C:
-> ```
-> Without that 48-digit key you will not get back into the machine.
-
-Test mode is machine-wide, not per-driver. It puts a watermark on the desktop and it
-breaks kernel anti-cheat systems (Vanguard, EAC, BattlEye).
-
-Signing needs the Windows SDK/WDK 10.0.26100, for `signtool`, `Inf2Cat` and `infverif`.
-**It does not have to be the same machine you install on** — sign on your workstation,
-copy the resulting `package\` folder to the test machine, install there. That is the
-normal arrangement: the machine you are willing to run an unsigned kernel driver on is
-rarely the machine you keep a toolchain on.
-
-If you are installing the WDK anyway, building from source is barely more work; see
-[BUILDING.md](BUILDING.md).
-
-## 2. Sign the payload
-
-From the extracted folder, in a normal (non-elevated) PowerShell:
+## 3. Install and restart
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\package-and-sign.ps1
+.\deploy.ps1
 ```
 
-This generates a code-signing certificate in your own `CurrentUser\My` store if you do not
-already have one, embeds a signature in `kbdralt.sys`, builds the catalog, signs that too,
-and writes everything to a `package\` subfolder along with `kbdralt-test.cer`.
+Wait for the script to finish successfully. Keep the extracted folder and the backup under `%ProgramData%\kbdralt-upperfilters-backup-*.txt`. Restart Windows once. The installer does not restart the computer. Do not install the INF by right-clicking it. That bypasses the existing-filter check.
 
-On the **test machine only**, import that `.cer` into both `Root` and `TrustedPublisher`.
-On a throwaway VM this is fine. On a machine you care about it is not: see the top of this
-file for why.
+## 4. Check the result
 
-## 3. Dry run
+Open `KbdRAltConfig.exe`. **Driver active** indicates that the editor can see the driver. If the editor opened before the restart, close and reopen it. The portable editor has no background process or Start menu installer.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\deploy.ps1 -WhatIfOnly
-```
-
-Elevated. This performs every check and installs nothing. It reports the code-integrity
-gates, the current `UpperFilters`, any third-party keyboard filters that the install would
-overwrite, every keyboard device the filter will attach to, and the rules it would write.
-
-If it reports foreign filters, stop. The INF sets `UpperFilters` wholesale and would
-remove them.
-
-## 4. Install
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\deploy.ps1
-```
-
-The default rule set is only right Alt → `LAlt+LShift`, which is what the driver falls
-back to on its own, so a default install takes no key away from you. Anything else is
-opt-in:
-
-```powershell
-.\deploy.ps1 -Rules 'E0:38 = chord : 38,2A', '3A = remap : 29'
-```
-
-Keys are set-1 scan codes in hex, `E0:` prefix for extended keys. `3A = remap : 29` maps
-CapsLock to the key left of `1`.
-
-`deploy.ps1` saves your previous `UpperFilters` to
-`%ProgramData%\kbdralt-upperfilters-backup-<timestamp>.txt` before changing anything.
-Recovery needs that file — do not delete it.
-
-## 5. Reboot, then verify
-
-A reboot is required: the driver reads its rule table in `DriverEntry`, and
-`pnputil /restart-device` does not re-read it.
-
-```powershell
-Get-PnpDevice -Class Keyboard -Status OK | ForEach-Object {
+Get-CimInstance Win32_SystemDriver -Filter "Name='kbdralt'" |
+    Select-Object State, PathName
+Get-PnpDevice -Class Keyboard -PresentOnly | ForEach-Object {
     (Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName DEVPKEY_Device_Stack).Data -join ' -> '
 }
 ```
 
-Expected: `\Driver\kbdclass -> \Driver\kbdralt -> <port driver> -> <bus>`.
+Look for **Running** and `\Driver\kbdclass -> \Driver\kbdralt` in the device stacks. The order in the registry is the reverse, `kbdralt` before `kbdclass`. Test ordinary typing and Right Alt in a text editor. If a hardware key behaves differently, see the [key probe](https://github.com/Lafnaps/KbdRAlt/blob/v0.3.3/gui/KEY-PROBE.md).
 
-If `kbdralt` appears *before* `kbdclass`, the filter order is wrong: the driver loads, the
-service reports `Running`, and it does nothing at all. Service state proves nothing here —
-check the stack.
+For live changes use [the editor](PROFILES-0.3.md). **Try for 15 s** rolls back automatically. **Apply** saves the whole set. Neither requires another restart.
 
-## 6. Changing rules later
+## Uninstall
 
-Either script or GUI; both write the same registry value, and both need a reboot to take
-effect.
+Use the full extracted folder. In an elevated PowerShell, preview the package names first. The script removes all installed packages whose original INF is `kbdralt.inf`.
 
 ```powershell
-.\Set-KbdRAltRules.ps1 -Rule 'E0:38 = chord : 38,2A'
+.\uninstall.ps1 -WhatIfOnly
 ```
 
-The configurator is a separate download. It also shows driver health, including the filter
-ordering above. It runs unelevated and asks for administrator rights only when saving.
-
-## 7. Uninstall
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\uninstall.ps1 -WhatIfOnly
-powershell -ExecutionPolicy Bypass -File .\uninstall.ps1
-```
-
-It finds the `oemNN.inf` the package was renamed to in the driver store, removes it, and
-then checks the class `UpperFilters` and repairs it from the backup file if `kbdralt` is
-still listed — removing a driver package does not reliably undo the class-level registry
-value the INF wrote, and a filter entry pointing at a driver that is no longer installed is
-not a state to leave a keyboard stack in. Add `-Purge` to drop the service key and the
-stored rules as well. Reboot afterwards.
-
-By hand, if you would rather:
-
-```powershell
-pnputil /enum-drivers          # find the oemNN.inf whose Original Name is kbdralt.inf
-pnputil /delete-driver oemNN.inf /uninstall /force
-```
-
-then check `UpperFilters` under
-`HKLM\SYSTEM\CurrentControlSet\Control\Class\{4D36E96B-E325-11CE-BFC1-08002BE10318}`.
-
-Turn test signing back off when you are done:
-
-```powershell
-bcdedit /set {current} testsigning off
-```
-
----
-
-If the keyboard stops working at any point: **[RECOVERY.md](RECOVERY.md)**.
+If the list is correct, run `.\uninstall.ps1` and restart Windows. The script removes the filter and restores any Scancode Map entries it migrated where possible. It leaves stored rules by default. Keep the recovery instructions available until the keyboard works again. You can then remove the portable application folder.

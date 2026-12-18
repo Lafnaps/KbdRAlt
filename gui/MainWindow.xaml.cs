@@ -25,7 +25,9 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        Locale.Content=Loc.Languages[Loc.Code];
         RuleList.ItemsSource = _rules;
+        RefreshDevices();
         RefreshStatus();
         LoadFromRegistry(quiet: true);
     }
@@ -52,44 +54,50 @@ public partial class MainWindow : Window
         var problems = new List<string>();
 
         lines.Add(s.ServiceInstalled
-            ? $"Service: {s.ServiceState}"
-            : "Service: not installed");
+            ? Loc.F("Service",s.ServiceState)
+            : Loc.T("Absent"));
 
-        lines.Add($"UpperFilters: {(string.IsNullOrEmpty(s.UpperFilters) ? "(empty)" : s.UpperFilters)}");
+        lines.Add($"UpperFilters: {(string.IsNullOrEmpty(s.UpperFilters) ? Loc.T("EmptyClassic") : s.UpperFilters)}");
 
         if (!s.ServiceInstalled)
             // Name something the user can actually reach. This tool is downloadable on its
             // own, so deploy.ps1 may well not exist anywhere on the machine.
-            problems.Add("The driver is not installed. You can still prepare a rule table here, "
-                       + "but nothing will use it until the driver is installed. The driver and "
-                       + "its install instructions are at github.com/Lafnaps/KbdRAlt/releases.");
+            problems.Add(Loc.T("NoDriver"));
         else if (!s.FilterRegistered)
-            problems.Add("The driver service exists but kbdralt is not in the keyboard class "
-                       + "UpperFilters, so it is not attached to any keyboard.");
+            problems.Add(Loc.T("MissingFilter"));
         else if (!s.FilterOrderCorrect)
-            problems.Add("kbdralt is listed AFTER kbdclass in UpperFilters. In that position the "
-                       + "driver loads and reports Running but never receives the connect request, "
-                       + "so it does nothing. The correct order is kbdralt, then kbdclass.");
+            problems.Add(Loc.T("FilterOrder"));
 
         if (s.ScancodeMapPresent)
-            problems.Add("A Scancode Map is present in the registry. The driver runs before it, so "
-                       + "rules here win, but having the same setting in two places is confusing. "
-                       + "deploy.ps1 -RemoveScancodeMap clears it.");
+            problems.Add(Loc.T("ScanMap"));
 
+        var ids = SystemState.Devices();
+        bool live = s.ServiceState == "Running" && ids.Any(id => SystemState.Applied(id) is not null);
+        BypassButton.IsEnabled = live;
+        PreviewButton.IsEnabled = live;
+        if (s.ServiceState == "Running" && !live)
+            problems.Add(Loc.T("NoLive"));
+        if (s.ServiceState == "Running") {
+            foreach (var id in ids.Where(id => SystemState.Target == SystemState.Global || SystemState.Target == "Device:" + id)) {
+                var active = SystemState.Applied(id);
+                if (active is not null) lines.Add($"{id} · {active}");
+            }
+        }
+        BypassButton.Content = SystemState.IsBypassed() ? Loc.T("ResumeRules") : Loc.T("StopRules");
         StatusText.Text = string.Join("    ·    ", lines);
 
         if (problems.Count > 0)
         {
             StatusHint.Text = string.Join("\n\n", problems);
             StatusHint.Visibility = Visibility.Visible;
-            StatusBox.Background = new SolidColorBrush(Color.FromRgb(0xFF, 0xF4, 0xCE));
-            StatusBox.BorderBrush = new SolidColorBrush(Color.FromRgb(0xE8, 0xC3, 0x6A));
+            StatusBox.SetResourceReference(Border.BackgroundProperty,"WarningWash");
+            StatusBox.SetResourceReference(Border.BorderBrushProperty,"Warning");
         }
         else
         {
             StatusHint.Visibility = Visibility.Collapsed;
-            StatusBox.Background = new SolidColorBrush(Color.FromRgb(0xF7, 0xF7, 0xF7));
-            StatusBox.BorderBrush = new SolidColorBrush(Color.FromRgb(0xDD, 0xDD, 0xDD));
+            StatusBox.SetResourceReference(Border.BackgroundProperty,"CardFill");
+            StatusBox.SetResourceReference(Border.BorderBrushProperty,"Line");
         }
     }
 
@@ -99,13 +107,13 @@ public partial class MainWindow : Window
     {
         var blob = SystemState.ReadBlob();
         _rules.Clear();
+        _storedOutputs.Clear();
 
         if (blob is null)
         {
             if (!quiet)
                 MessageBox.Show(this,
-                    "No rule table is stored. The driver is using its built-in rule "
-                    + "(Right Alt → Alt+Shift).",
+                    SystemState.Target == SystemState.Global ? Loc.T("NoTable") : Loc.T("NoLocal"),
                     "kbdralt", MessageBoxButton.OK, MessageBoxImage.Information);
             Dirty = false;
             return;
@@ -115,10 +123,8 @@ public partial class MainWindow : Window
         if (parsed is null)
         {
             MessageBox.Show(this,
-                "The stored rule table is not one the driver will accept, so the driver is "
-                + "ignoring it and running its built-in rule (Right Alt → Alt+Shift) instead."
-                + $"\n\n{problem}\n\n"
-                + "Build a new table here and save it to replace the stored one.",
+                Loc.T("Rejected")+"\n\n"
+                + Loc.F("BuildNew",problem),
                 "kbdralt", MessageBoxButton.OK, MessageBoxImage.Warning);
             Dirty = false;
             return;
@@ -136,10 +142,9 @@ public partial class MainWindow : Window
         if (errors.Count > 0)
         {
             MessageBox.Show(this,
-                "The stored table has problems that make the driver reject it wholesale, so "
-                + "the driver is running its built-in rule instead:\n\n • "
+                Loc.T("TableProblems")+"\n\n • "
                 + string.Join("\n • ", errors)
-                + "\n\nFix them here and save to replace the stored table.",
+                + "\n\n"+Loc.T("FixTable"),
                 "kbdralt", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
@@ -152,7 +157,7 @@ public partial class MainWindow : Window
         if (errors.Count > 0)
         {
             MessageBox.Show(this,
-                "These problems would make the driver reject the whole table:\n\n • "
+                Loc.T("RejectTable")+"\n\n • "
                 + string.Join("\n • ", errors),
                 "kbdralt", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
@@ -169,60 +174,83 @@ public partial class MainWindow : Window
         if (!TryWrite(blob)) return;
 
         Dirty = false;
+        RememberAsStored();
+        StatusHintPreview.Text = Loc.T("Saved");
         RefreshStatus();
-        MessageBox.Show(this,
-            $"Saved {_rules.Count} rule(s), {blob.Length} bytes.\n\n"
-            + "A REBOOT is required. The driver reads the table once, in DriverEntry — "
-            + "restarting the device is not enough.",
-            "kbdralt", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
+    private bool TryWrite(byte[]? blob, string? operation = null)
+    {
+        if (SystemState.Write(operation ?? (blob is null ? "reset" : "save"), blob, out var error)) return true;
+        MessageBox.Show(this, error, "KbdRAlt", MessageBoxButton.OK, MessageBoxImage.Warning);
+        return false;
+    }
     private void Reset_Click(object sender, RoutedEventArgs e)
     {
-        if (MessageBox.Show(this,
-                "Remove the stored rule table?\n\nThe driver will fall back to its built-in "
-                + "rule: Right Alt → Alt+Shift. A reboot is required.",
-                "kbdralt", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
-            return;
-
-        if (!TryWrite(null)) return;
-
-        _rules.Clear();
-        Dirty = false;
+        if (MessageBox.Show(this, Loc.T("ResetAsk"),
+            "KbdRAlt", MessageBoxButton.OKCancel) != MessageBoxResult.OK || !TryWrite(null)) return;
+        LoadFromRegistry(true);
         RefreshStatus();
     }
-
-    /// <summary>Writes directly when elevated, otherwise via an elevated relaunch.</summary>
-    private bool TryWrite(byte[]? blob)
+    private void Preview_Click(object sender, RoutedEventArgs e)
     {
-        try
-        {
-            if (SystemState.IsElevated())
-            {
-                if (blob is null) SystemState.DeleteBlob(); else SystemState.WriteBlob(blob);
-                return true;
-            }
+        CommitEditor();
+        var errors = RuleValidator.Validate(_rules);
+        if (errors.Count != 0) { MessageBox.Show(this, string.Join("\\n", errors)); return; }
+        if (TryWrite(BlobSerializer.Serialize(_rules), "preview"))
+            StatusHintPreview.Text = Loc.T("PreviewHelp");
+        RefreshStatus();
+    }
+    private void Bypass_Click(object sender, RoutedEventArgs e)
+    {
+        if (TryWrite(null, SystemState.IsBypassed() ? "enable" : "bypass")) RefreshStatus();
+    }
+    private bool _loadingProfiles;
+    private void RefreshDevices()
+    {
+        _loadingProfiles = true;
+        var profiles = new[] {SystemState.Global}.Concat(SystemState.Devices().Select(id => "Device:" + id)).ToArray();
+        Profiles.ItemsSource = profiles;
+        Profiles.SelectedItem = SystemState.Target;
+        _loadingProfiles = false;
+    }
+    private void Refresh_Click(object sender, RoutedEventArgs e) { RefreshDevices(); RefreshStatus(); }
+    private void Advanced_Click(object sender, RoutedEventArgs e) {
+        new Profiles.ProfileWindow { Owner = this }.ShowDialog();
+        RefreshLabels();
+    }
+    private void Locale_Click(object sender,RoutedEventArgs e) =>
+        Config.Language.Open(Locale,code=>{
+            var saved=Config.Language.Change(code);
+            RefreshLabels();
+            if(!saved)StatusHintPreview.Text=Loc.T("LanguageSaveError");
+        },below:true);
+    private void RefreshLabels() {
+        Locale.Content=Loc.Languages[Loc.Code];
+        foreach(var rule in _rules)rule.RaiseSummary();
+        if(Selected is Rule r) {
+            UpdateModeHint(r.Mode);
+            InputName.Text=ScanCodes.NameOf(r.Input.Scan,r.Input.Extended)??Loc.T("Unnamed");
+            OutputList.Items.Refresh();
         }
-        catch (Exception ex)
-        {
-            MessageBox.Show(this, ex.Message, "kbdralt", MessageBoxButton.OK, MessageBoxImage.Error);
-            return false;
+        RefreshStatus();
+    }
+    private void KeyProbe_Click(object sender, RoutedEventArgs e) => new KeyProbe.KeyProbeWindow { Owner = this }.ShowDialog();
+    private void Profile_Click(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loadingProfiles || Profiles.SelectedItem is not string profile || profile == SystemState.Target) return;
+        if (Dirty && MessageBox.Show(this, Loc.T("DiscardSwitch"), "KbdRAlt", MessageBoxButton.OKCancel) != MessageBoxResult.OK) {
+            RefreshDevices(); return;
         }
-
-        if (!SystemState.RelaunchElevatedAndApply(blob, out var error))
-        {
-            MessageBox.Show(this,
-                error ?? "The change was not applied.",
-                "kbdralt", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return false;
-        }
-        return true;
+        SystemState.Target = profile;
+        LoadFromRegistry(true);
+        RefreshStatus();
     }
 
     private void Reload_Click(object sender, RoutedEventArgs e)
     {
         if (Dirty && MessageBox.Show(this,
-                "Discard unsaved changes and reload from the registry?",
+                Loc.T("DiscardReload"),
                 "kbdralt", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
             return;
 
@@ -233,7 +261,7 @@ public partial class MainWindow : Window
     private void Defaults_Click(object sender, RoutedEventArgs e)
     {
         if (Dirty && MessageBox.Show(this,
-                "Replace the current list with the driver's built-in rule?",
+                Loc.T("DefaultsAsk"),
                 "kbdralt", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
             return;
 
@@ -300,7 +328,7 @@ public partial class MainWindow : Window
 
             ClearInputError();
             InputBox.Text = r.Input.Code;
-            InputName.Text = ScanCodes.NameOf(r.Input.Scan, r.Input.Extended) ?? "unnamed key";
+            InputName.Text = ScanCodes.NameOf(r.Input.Scan, r.Input.Extended) ?? Loc.T("Unnamed");
             ModeBox.SelectedIndex = (int)r.Mode;
             UpdateModeHint(r.Mode);
             OutputList.ItemsSource = r.Output;
@@ -310,8 +338,8 @@ public partial class MainWindow : Window
 
     private void UpdateModeHint(RuleMode mode)
         => ModeHint.Text = mode == RuleMode.Chord
-            ? "The press and any auto-repeat are swallowed; the whole sequence is emitted once, on release."
-            : "One key replaces another, press for press. Exactly one output key.";
+            ? Loc.T("ClassicChordHelp")
+            : Loc.T("ClassicRemapHelp");
 
     private void CommitEditor(Rule? target = null)
     {
@@ -345,8 +373,7 @@ public partial class MainWindow : Window
             // whatever button the user clicked, so it eats the matching mouse-up: the
             // click never reaches Save, and the button can stay visually latched. The
             // user sees no confirmation and no error about what they actually clicked.
-            ShowInputError($"“{InputBox.Text}” is not a scan code. Use hex, "
-                           + "optionally with an E0: prefix — for example 3A or E0:38.");
+            ShowInputError(Loc.F("BadScan",InputBox.Text));
             return;
         }
 
@@ -358,14 +385,14 @@ public partial class MainWindow : Window
     private void ShowInputError(string message)
     {
         InputName.Text = message;
-        InputName.Foreground = Brushes.Firebrick;
-        InputBox.BorderBrush = Brushes.Firebrick;
+        InputName.SetResourceReference(TextBlock.ForegroundProperty,"Alert");
+        InputBox.SetResourceReference(TextBox.BorderBrushProperty,"Alert");
         InputBox.BorderThickness = new Thickness(1.6);
     }
 
     private void ClearInputError()
     {
-        InputName.Foreground = new SolidColorBrush(Color.FromRgb(0x66, 0x66, 0x66));
+        InputName.SetResourceReference(TextBlock.ForegroundProperty,"Secondary");
         InputBox.ClearValue(BorderBrushProperty);
         InputBox.ClearValue(Control.BorderThicknessProperty);
     }
@@ -387,7 +414,7 @@ public partial class MainWindow : Window
         if (Selected is not { } r) return;
         if (r.Output.Count >= Limits.MaxOutPerRule)
         {
-            MessageBox.Show(this, $"A rule can emit at most {Limits.MaxOutPerRule} keys.",
+            MessageBox.Show(this, Loc.F("OutputLimit",Limits.MaxOutPerRule),
                 "kbdralt", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
@@ -477,7 +504,7 @@ public partial class MainWindow : Window
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
     {
         if (Dirty &&
-            MessageBox.Show(this, "There are unsaved changes. Close anyway?",
+            MessageBox.Show(this, Loc.T("ExitAsk"),
                 "kbdralt", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
         {
             e.Cancel = true;

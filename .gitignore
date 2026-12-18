@@ -21,3 +21,5 @@ package/
 *.lastcodeanalysissucceeded
 *.nativecodeanalysis.xml
 *.tmp
+/tests/Profiles/bin/
+/tests/Profiles/obj/

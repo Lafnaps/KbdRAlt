@@ -21,7 +21,7 @@ public static class Limits
 
 public enum RuleMode
 {
-    /// <summary>Swallow press and auto-repeat; emit the whole sequence on release.</summary>
+    /// <summary>Emit the whole sequence on the first press. Ignore repeats and release.</summary>
     Chord = 0,
     /// <summary>Plain key-for-key substitution.</summary>
     Remap = 1,
@@ -89,8 +89,8 @@ public sealed class Rule : INotifyPropertyChanged
 
     /// <summary>One-line description, in the same shape as the script syntax.</summary>
     public string Summary
-        => $"{Input.Display}  →  {Mode.ToString().ToLowerInvariant()} : " +
-           (Output.Count == 0 ? "(empty)" : string.Join(" + ", Output.Select(o => o.Display)));
+        => $"{Input.Display}  →  {Loc.T(Mode==RuleMode.Chord?"Shortcut":"Single")} · " +
+           (Output.Count == 0 ? Loc.T("EmptyClassic") : string.Join(" + ", Output.Select(o => o.Display)));
 
     public void RaiseSummary() => Raise(nameof(Summary));
 
@@ -122,34 +122,32 @@ public static class RuleValidator
 
         if (rules.Count == 0)
         {
-            errors.Add("The table is empty. Saving an empty table is not possible; " +
-                       "use \"Reset to built-in rule\" to remove the table instead.");
+            errors.Add(Loc.T("EmptyTable"));
             return errors;
         }
 
         if (rules.Count > Limits.MaxRules)
-            errors.Add($"{rules.Count} rules, the driver accepts at most {Limits.MaxRules}.");
+            errors.Add(Loc.F("RuleCount",rules.Count,Limits.MaxRules));
 
         for (int i = 0; i < rules.Count; i++)
         {
             var r = rules[i];
-            var where = $"Rule {i + 1} ({r.Input.Code})";
+            var where = Loc.F("RuleNumber",i + 1,r.Input.Code);
 
             if (r.Input.Scan == 0 || r.Input.Scan > 0xFF)
-                errors.Add($"{where}: the input scan code must be between 01 and FF.");
+                errors.Add(Loc.F("InputRange",where));
 
             if (r.Output.Count == 0)
-                errors.Add($"{where}: no output keys.");
+                errors.Add(Loc.F("NoOutput",where));
             else if (r.Output.Count > Limits.MaxOutPerRule)
-                errors.Add($"{where}: {r.Output.Count} output keys, at most {Limits.MaxOutPerRule} allowed.");
+                errors.Add(Loc.F("MaxOut",where,r.Output.Count,Limits.MaxOutPerRule));
 
             if (r.Mode == RuleMode.Remap && r.Output.Count != 1)
-                errors.Add($"{where}: remap mode requires exactly one output key. " +
-                           "Use chord mode for a sequence.");
+                errors.Add(Loc.F("RemapLimit",where));
 
             foreach (var o in r.Output)
                 if (o.Scan == 0 || o.Scan > 0xFF)
-                    errors.Add($"{where}: an output scan code must be between 01 and FF.");
+                    errors.Add(Loc.F("OutputRange",where));
         }
 
         var dup = rules
@@ -158,8 +156,7 @@ public static class RuleValidator
             .ToList();
 
         foreach (var g in dup)
-            errors.Add($"Two or more rules for the same key {g.First().Input.Display}. " +
-                       "The driver would reject the whole table, so only one rule per key is allowed.");
+            errors.Add(Loc.F("DuplicateInput",g.First().Input.Display));
 
         return errors;
     }

@@ -60,7 +60,7 @@ public static class BlobSerializer
         var expected = Limits.HeaderSize + rules.Count * Limits.RuleSize;
         if (blob.Length != expected)
             throw new InvalidOperationException(
-                $"internal error: blob is {blob.Length} bytes, expected {expected}");
+                Loc.F("Length",blob.Length,expected));
 
         return blob;
     }
@@ -82,7 +82,7 @@ public static class BlobSerializer
 
         if (blob.Length < Limits.HeaderSize)
         {
-            problem = $"the value is only {blob.Length} bytes, shorter than the header.";
+            problem = Loc.F("Short",blob.Length);
             return null;
         }
 
@@ -94,19 +94,19 @@ public static class BlobSerializer
 
         if (version != Limits.BlobVersion)
         {
-            problem = $"blob version {version}, this tool understands version {Limits.BlobVersion}.";
+            problem = Loc.F("Version",version,Limits.BlobVersion);
             return null;
         }
         if (count == 0 || count > Limits.MaxRules)
         {
-            problem = $"rule count {count} is outside 1..{Limits.MaxRules}.";
+            problem = Loc.F("RulesRange",count,Limits.MaxRules);
             return null;
         }
 
         long need = Limits.HeaderSize + (long)count * Limits.RuleSize;
-        if (blob.Length < need)
+        if (blob.Length != need)
         {
-            problem = $"the value is {blob.Length} bytes but {count} rules need {need}.";
+            problem = Loc.F("BlobLength",blob.Length,count,need);
             return null;
         }
 
@@ -121,36 +121,36 @@ public static class BlobSerializer
 
             if (mode > (uint)RuleMode.Remap)
             {
-                problem = $"rule {i + 1} has unknown mode {mode}.";
+                problem = Loc.F("UnknownMode",i + 1,mode);
                 return null;
             }
             if (outCount == 0 || outCount > Limits.MaxOutPerRule)
             {
-                problem = $"rule {i + 1} has {outCount} outputs, outside 1..{Limits.MaxOutPerRule}.";
+                problem = Loc.F("OutputsRange",i + 1,outCount,Limits.MaxOutPerRule);
                 return null;
             }
             if (reserved != 0)
             {
-                problem = $"rule {i + 1} has a non-zero reserved field; the driver would reject it.";
+                problem = Loc.F("Reserved",i + 1);
                 return null;
             }
             // rules.c requires exactly one output in remap mode: otherwise it is undefined
             // what should be emitted on press and what on release.
             if (mode == (uint)RuleMode.Remap && outCount != 1)
             {
-                problem = $"rule {i + 1} is a remap with {outCount} outputs; the driver requires exactly one.";
+                problem = Loc.F("OneOut",i + 1,outCount);
                 return null;
             }
             if (inScan == 0 || inScan > 0xFF)
             {
-                problem = $"rule {i + 1} has input scan code 0x{inScan:X}, outside 01..FF.";
+                problem = Loc.F("BlobInput",i + 1,inScan);
                 return null;
             }
             // The driver compares InExtended exactly, so a value of 2 would not merely be
             // odd — it would make the rule unreachable. rules.c rejects it outright.
             if (inExt > 1)
             {
-                problem = $"rule {i + 1} has extended flag {inExt}; the driver only accepts 0 or 1.";
+                problem = Loc.F("InputFlag",i + 1,inExt);
                 return null;
             }
 
@@ -168,12 +168,12 @@ public static class BlobSerializer
 
                 if (scan == 0 || scan > 0xFF)
                 {
-                    problem = $"rule {i + 1} has output scan code 0x{scan:X}, outside 01..FF.";
+                    problem = Loc.F("BlobOutput",i + 1,scan);
                     return null;
                 }
                 if (ext > 1)
                 {
-                    problem = $"rule {i + 1} has an output extended flag of {ext}; only 0 or 1 is accepted.";
+                    problem = Loc.F("OutputFlag",i + 1,ext);
                     return null;
                 }
                 rule.Output.Add(new KeyRef(scan, ext != 0));
@@ -190,8 +190,7 @@ public static class BlobSerializer
             .FirstOrDefault(g => g.Count() > 1);
         if (dup is not null)
         {
-            problem = $"two or more rules share the input key {dup.First().Input.Code}; " +
-                      "the driver rejects the whole table in that case.";
+            problem = Loc.F("DuplicateBlob",dup.First().Input.Code);
             return null;
         }
 

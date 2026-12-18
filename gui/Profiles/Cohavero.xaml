@@ -1,0 +1,89 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- Copyright (c) 2026 Lafnaps -->
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <SolidColorBrush x:Key="Ink" Color="#E3EAF4"/>
+  <SolidColorBrush x:Key="Secondary" Color="#A6B7CA"/>
+  <SolidColorBrush x:Key="Accent" Color="#90B8E9"/>
+  <SolidColorBrush x:Key="Line" Color="#268AB6E0"/>
+  <SolidColorBrush x:Key="Edge" Color="#34516B"/>
+  <SolidColorBrush x:Key="Focus" Color="#B7D9FF"/>
+  <SolidColorBrush x:Key="HoverLine" Color="#718BA4"/>
+  <SolidColorBrush x:Key="RowLine" Color="#248AB6E0"/>
+  <SolidColorBrush x:Key="OnAction" Color="#EDF4FB"/>
+  <SolidColorBrush x:Key="ActionLine" Color="#489CC3F5"/>
+  <SolidColorBrush x:Key="MenuText" Color="#A6B7CA"/>
+  <SolidColorBrush x:Key="SelectedText" Color="#BEDCFB"/>
+  <SolidColorBrush x:Key="ModeText" Color="#90B8E9"/>
+  <SolidColorBrush x:Key="KeyTop" Color="#142B43"/>
+  <SolidColorBrush x:Key="KeyLine" Color="#34516B"/>
+  <SolidColorBrush x:Key="Arrow" Color="#9CB3CB"/>
+  <SolidColorBrush x:Key="SoftFill" Color="#253B57"/>
+  <SolidColorBrush x:Key="SoftLine" Color="#4D90B8E9"/>
+  <SolidColorBrush x:Key="SoftText" Color="#CFE4FF"/>
+  <SolidColorBrush x:Key="Alert" Color="#F3AAB9"/>
+  <SolidColorBrush x:Key="Warning" Color="#E9C89A"/>
+  <SolidColorBrush x:Key="WarningWash" Color="#383029"/>
+  <SolidColorBrush x:Key="Success" Color="#A1D5BF"/>
+  <SolidColorBrush x:Key="Offline" Color="#9CB3CB"/>
+  <SolidColorBrush x:Key="Selected" Color="#253B57"/>
+  <SolidColorBrush x:Key="Over" Color="#23364A"/>
+  <SolidColorBrush x:Key="Highlight" Color="#304962"/>
+  <SolidColorBrush x:Key="HoverWash" Color="#148CB6E0"/>
+  <SolidColorBrush x:Key="PressedWash" Color="#2401050B"/>
+  <SolidColorBrush x:Key="TrackThumb" Color="#59738D"/>
+  <SolidColorBrush x:Key="TrackHot" Color="#718BA4"/>
+  <SolidColorBrush x:Key="DisabledText" Color="#97A9BF"/>
+  <SolidColorBrush x:Key="DisabledFill" Color="#152236"/>
+  <SolidColorBrush x:Key="Canvas" Color="#030A13"/>
+  <LinearGradientBrush x:Key="Surface" StartPoint="0.29,0" EndPoint="0.71,1">
+    <GradientStop Color="#060B12" Offset="0"/>
+    <GradientStop Color="#0A121E" Offset=".63"/>
+    <GradientStop Color="#0B1725" Offset="1"/>
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="Panel" StartPoint="0.25,0" EndPoint="0.75,1">
+    <GradientStop Color="#132133" Offset="0"/>
+    <GradientStop Color="#09121E" Offset=".70"/>
+    <GradientStop Color="#0A1624" Offset="1"/>
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="Dialog" StartPoint="0.13,0" EndPoint="0.87,1">
+    <GradientStop Color="#1D2F44" Offset="0"/>
+    <GradientStop Color="#0D1827" Offset=".72"/>
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="CardFill" StartPoint="0.18,0" EndPoint="0.82,1">
+    <GradientStop Color="#BA203043" Offset="0"/>
+    <GradientStop Color="#A3101B29" Offset=".8"/>
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="EditorFill" StartPoint="0.29,0" EndPoint="0.71,1">
+    <GradientStop Color="#1B2A3C" Offset="0"/>
+    <GradientStop Color="#111C2B" Offset=".72"/>
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="MenuFill" StartPoint="0.15,0" EndPoint="0.85,1">
+    <GradientStop Color="#1B2C40" Offset="0"/>
+    <GradientStop Color="#0D1725" Offset=".76"/>
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="ControlFill" StartPoint="0.25,0" EndPoint="0.75,1">
+    <GradientStop Color="#24819CB9" Offset="0"/>
+    <GradientStop Color="#2442566A" Offset="1"/>
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="ActionFill" StartPoint="0.09,0" EndPoint="0.91,1">
+    <GradientStop Color="#436EAA" Offset="0"/>
+    <GradientStop Color="#375F96" Offset=".76"/>
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="ActionHover" StartPoint="0.09,0" EndPoint="0.91,1">
+    <GradientStop Color="#3C66A2" Offset="0"/>
+    <GradientStop Color="#355A8D" Offset=".76"/>
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="ActiveTab" StartPoint="0.15,0" EndPoint="0.85,1">
+    <GradientStop Color="#693F5C78" Offset="0"/>
+    <GradientStop Color="#8C26394F" Offset="1"/>
+  </LinearGradientBrush>
+  <RadialGradientBrush x:Key="TopLight" Center=".87,.08" GradientOrigin=".87,.08" RadiusX=".43" RadiusY=".43">
+    <GradientStop Color="#242F5D99" Offset="0"/>
+    <GradientStop Color="#002F5D99" Offset="1"/>
+  </RadialGradientBrush>
+  <RadialGradientBrush x:Key="LowLight" Center=".51,1.07" GradientOrigin=".51,1.07" RadiusX=".38" RadiusY=".38">
+    <GradientStop Color="#2B2C5C97" Offset="0"/>
+    <GradientStop Color="#002C5C97" Offset="1"/>
+  </RadialGradientBrush>
+</ResourceDictionary>

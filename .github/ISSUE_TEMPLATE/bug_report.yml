@@ -18,7 +18,7 @@ body:
     attributes:
       label: Before reporting
       options:
-        - label: I rebooted after installing or after changing rules. The driver reads its table in `DriverEntry`, and `pnputil /restart-device` does not re-read it.
+        - label: For driver issues, I restarted Windows after installing or upgrading the driver. Profile edits apply live.
           required: true
         - label: This is a defect, not a question. Questions go to [Discussions](https://github.com/Lafnaps/KbdRAlt/discussions).
           required: true
@@ -65,10 +65,10 @@ body:
     attributes:
       label: How is the driver signed?
       description: >-
-        The published build is unsigned and cannot load, so if you are running it at all you
-        signed it yourself.
+        The full v0.3.3 preview includes a Microsoft attestation signature. Choose the option that
+        matches your installation.
       options:
-        - Self-signed via package-and-sign.ps1, machine in test signing mode
+        - Editor only, no driver installed
         - Self-signed with my own certificate and process
         - Microsoft attestation signature
         - It is not loading and I am not sure
@@ -101,7 +101,7 @@ body:
     id: rules
     attributes:
       label: Your rule table
-      description: The rules you configured, in the syntax `Set-KbdRAltRules.ps1` takes.
+      description: Describe a minimal binding and any relevant layer or tap threshold. Remove identifying information.
       render: text
       value: |
         E0:38 = chord : 38,2A

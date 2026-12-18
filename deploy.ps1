@@ -14,7 +14,7 @@
 
     Requires administrator rights. The package must already be built and signed —
     package-and-sign.ps1 for a test-signed lab package, or the package returned from
-    Microsoft attestation for production.
+    Microsoft attestation for testing.
 #>
 [CmdletBinding()]
 param(
@@ -37,6 +37,7 @@ param(
     # script only warns: an old map does not interfere (the driver runs before it), but
     # keeping the same setting in two places is asking for confusion later.
     [switch]$RemoveScancodeMap,
+    [switch]$RemoveCapsLockMap,
 
     [switch]$Force,
     [switch]$WhatIfOnly
@@ -73,7 +74,7 @@ $inf = Join-Path $PackageDir 'kbdralt.inf'
 if (-not (Test-Path $inf)) { throw "$inf not found — build and sign the package first" }
 
 # --- 1. signature ----------------------------------------------------------
-# A release archive ships the driver UNSIGNED on purpose, so there is no catalog until
+# An unsigned lab build needs local signing, so there is no catalog until
 # the user signs it themselves. Saying that outright beats an exception from
 # Get-AuthenticodeSignature about a file that was never supposed to be there yet.
 $cat = Join-Path $PackageDir 'kbdralt.cat'
@@ -94,7 +95,7 @@ if ($sig.Status -ne 'Valid' -and -not $Force) {
 # --- 1a. CAN THIS MACHINE ACTUALLY LOAD IT? --------------------------------
 # The catalog validating only means Windows trusts the signer for user-mode purposes.
 # Kernel code integrity is a separate gate, and a self-signed driver clears it only in
-# test-signing mode with Secure Boot off and HVCI off. Installing without checking is the
+# test-signing mode with Secure Boot off and an appropriately signed binary. Installing without checking is the
 # worst outcome available: pnputil succeeds, UpperFilters is rewritten, and the failure
 # surfaces on the next boot as a keyboard that does not work.
 #
@@ -128,17 +129,12 @@ if ($microsoftSigned) {
         }
     } catch { }
 
-    # SecurityServicesRunning contains 2 when HVCI / Memory Integrity is active. HVCI
-    # rejects test-signed drivers even in test-signing mode, and it is on by default on a
-    # large part of the Windows 11 install base.
-    try {
-        $dg = Get-CimInstance -Namespace root\Microsoft\Windows\DeviceGuard `
-                              -ClassName Win32_DeviceGuard -ErrorAction Stop
-        if ($dg.SecurityServicesRunning -contains 2) {
-            $problems += "Memory Integrity (HVCI) is ON. Turn it off in Windows Security -> Device security -> Core isolation, then reboot."
-        }
-    } catch { }
-
+    # HVCI supports individually test-signed binaries in test mode.
+    # Verify that the SYS itself is signed by the trusted package signer.
+    $sysSig = Get-AuthenticodeSignature (Join-Path $PackageDir 'kbdralt.sys')
+    if ($sysSig.Status -ne 'Valid' -or $sysSig.SignerCertificate.Thumbprint -ne $sig.SignerCertificate.Thumbprint) {
+        $problems += "The SYS must have a valid embedded signature from the test package signer."
+    }
     if ($problems) {
         Write-Warning "This machine cannot load a self-signed kernel driver as configured:"
         $problems | ForEach-Object { Write-Warning "  * $_" }
@@ -146,7 +142,7 @@ if ($microsoftSigned) {
         Write-Warning "with a driver that never loads. See RECOVERY.md before using -Force."
         if (-not $Force) { throw "installation stopped: the driver could not load on this machine" }
     } else {
-        "code integrity: test signing on, Secure Boot off, HVCI off — a self-signed driver can load"
+        "code integrity: test signing on, Secure Boot off, embedded signature validated — a self-signed driver can load"
     }
 }
 
@@ -154,20 +150,10 @@ if ($microsoftSigned) {
 $current = @((Get-ItemProperty $classKey -ErrorAction SilentlyContinue).UpperFilters)
 "current UpperFilters: " + $(if ($current) { $current -join ', ' } else { '<empty>' })
 
-# Persist it. This is the one value recovery actually needs, and the INF is about to
-# overwrite it wholesale — printing it to a console window that will be closed is not a
-# backup. The Scancode Map already gets this treatment further down; UpperFilters is the
-# more important of the two.
-$filterBackup = Join-Path $env:ProgramData ("kbdralt-upperfilters-backup-{0}.txt" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
-$(if ($current) { $current -join "`n" } else { '' }) | Set-Content -LiteralPath $filterBackup -Encoding ASCII
-"previous UpperFilters saved to $filterBackup"
-
 $foreign = $current | Where-Object { $_ -and $_ -notin @('kbdclass', 'kbdralt') }
 if ($foreign) {
     Write-Warning "FOREIGN FILTERS DETECTED: $($foreign -join ', ')"
-    Write-Warning "The INF will overwrite them. Add them to [kbdralt.AddReg] by hand, keeping the order,"
-    Write-Warning "or re-run with -Force if you are willing to lose them."
-    if (-not $Force) { throw "installation stopped to preserve foreign filters" }
+    if (-not $Force) { throw "Installation stopped to preserve foreign filters. Inspect their order before using -Force." }
 }
 
 $lower = (Get-ItemProperty $classKey -ErrorAction SilentlyContinue).LowerFilters
@@ -178,33 +164,59 @@ if ($lower) { Write-Warning "LowerFilters present: $($lower -join ', ') — we d
 Get-PnpDevice -Class Keyboard | ForEach-Object { "  [$($_.Status)] $($_.FriendlyName)  $($_.InstanceId)" }
 
 # --- 4. Scancode Map: what is there now ------------------------------------
-# THE DRIVER RUNS BEFORE THE SCANCODE MAP. The map is applied by kbdclass, which sits
-# ABOVE us, so we see the original scan code and substitute first. There is no conflict
-# and no double substitution: after the driver is installed, map entries for the same
-# keys simply stop firing, because the code they look for never reaches them.
+# kbdclass applies the system map after this filter, including to its emitted keys.
 $existingMap = (Get-ItemProperty $kbdLayoutKey -ErrorAction SilentlyContinue).'Scancode Map'
 if ($existingMap) {
     Write-Warning "Scancode Map has entries ($($existingMap.Length) bytes)."
-    Write-Warning "They do not interfere with the driver (it runs first), but the setting ends up in two places."
-    Write-Warning "Re-run with -RemoveScancodeMap to drop the map after installing."
+    Write-Warning "Windows applies this map to emitted keys as well. A Caps Lock entry may redirect the long action."
+    Write-Warning "Re-run with -RemoveScancodeMap to migrate overlapping entries after installing."
 }
 
-"rules to be applied:"
-$Rules | ForEach-Object { "  $_" }
+$descriptor=(Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\kbdralt\Parameters' -Name ActiveGeneration -ErrorAction SilentlyContinue).ActiveGeneration
+$keepGeneration=$descriptor -is [byte[]] -and $descriptor.Length -eq 32 -and [guid]::new([byte[]]$descriptor[0..15]) -ne [guid]::Empty
+if ($keepGeneration -and ($PSBoundParameters.ContainsKey('Rules') -or $RemoveScancodeMap)) {
+    throw 'A v2 set is active. Upgrade without -Rules or -RemoveScancodeMap to preserve it.'
+}
+if ($keepGeneration) { "Preserving the active v2 generation." }
+else { "rules to be applied:"; $Rules | ForEach-Object { "  $_" } }
 
+. (Join-Path $PSScriptRoot 'ScancodeMap.ps1')
+$oldCapsEntry=(0x3a -shl 16) -bor 0x29
+if ($existingMap -and $oldCapsEntry -in @(Read-ScanEntries $existingMap)) {
+    Write-Warning 'Caps Lock is mapped to 0x29 in Windows. Use -RemoveCapsLockMap to back up and remove just this entry for tap/hold.'
+}
+$journal='HKLM:\SOFTWARE\Lafnaps\KbdRAlt\Recovery'
+$ruleScript=Join-Path $PSScriptRoot 'Set-KbdRAltRules.ps1'
+& $ruleScript -Rule $Rules -WhatIfOnly
+if ($RemoveScancodeMap -and $existingMap) { $null=@(Read-ScanEntries $existingMap) }
 if ($WhatIfOnly) { "--- check only, nothing installed ---"; return }
+
+$filterBackup = Join-Path $env:ProgramData ("kbdralt-upperfilters-backup-{0}.txt" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$(if ($current) { $current -join "`n" } else { '' }) | Set-Content -LiteralPath $filterBackup -Encoding ASCII
+"previous UpperFilters saved to $filterBackup"
+
 
 # --- 5. install ------------------------------------------------------------
 "=== pnputil /add-driver /install ==="
 pnputil /add-driver $inf /install
-if ($LASTEXITCODE -ne 0) { throw "pnputil returned $LASTEXITCODE" }
+if ($LASTEXITCODE -notin 0,3010) { throw "pnputil returned $LASTEXITCODE" }
 
+if ($foreign) {
+    $withDriver=[Collections.Generic.List[string]]::new()
+    foreach ($filter in $current) {
+        if ($filter -eq 'kbdralt') {continue}
+        if ($filter -eq 'kbdclass') {$withDriver.Add('kbdralt')}
+        $withDriver.Add($filter)
+    }
+    if (!$withDriver.Contains('kbdralt')) {$withDriver.Add('kbdralt');$withDriver.Add('kbdclass')}
+    Set-ItemProperty -LiteralPath $classKey -Name UpperFilters -Type MultiString -Value $withDriver.ToArray()
+}
 "new UpperFilters: " + (((Get-ItemProperty $classKey).UpperFilters) -join ', ')
 
 # --- 6. rule table ---------------------------------------------------------
 $setRules = Join-Path $PSScriptRoot 'Set-KbdRAltRules.ps1'
 if (-not (Test-Path $setRules)) { $setRules = Join-Path $PackageDir 'Set-KbdRAltRules.ps1' }
-if (Test-Path $setRules) {
+if ($keepGeneration) { "Existing v2 rules retained." } elseif (Test-Path $setRules) {
     "=== writing the rule table ==="
     & $setRules -Rule $Rules
 } else {
@@ -213,29 +225,25 @@ if (Test-Path $setRules) {
     Write-Warning "and anything else will stay wherever it was configured before."
 }
 
-# --- 7. Scancode Map: remove if asked --------------------------------------
 if ($RemoveScancodeMap -and $existingMap) {
-    # A real .reg file, not a hex dump: restoring has to be a double-click under stress,
-    # not a PowerShell one-liner reconstructed from memory.
-    $backup = Join-Path $env:ProgramData ("kbdralt-scancodemap-backup-{0}.reg" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
-    $hex = ($existingMap | ForEach-Object { $_.ToString('x2') }) -join ','
-    @"
-Windows Registry Editor Version 5.00
-
-[HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Keyboard Layout]
-"Scancode Map"=hex:$hex
-"@ | Set-Content -LiteralPath $backup -Encoding ASCII
-    "previous Scancode Map saved to $backup (double-click to restore, then reboot)"
-    Remove-ItemProperty $kbdLayoutKey -Name 'Scancode Map'
-    "Scancode Map removed (takes effect after reboot)"
+    $sources=@(foreach ($line in $Rules) {
+        $keyText=($line -split '=',2)[0].Trim()
+        $extended=$keyText -match '^E0\s*:\s*'
+        $code=[Convert]::ToInt32(($keyText -replace '^E0\s*:\s*',''),16)
+        if ($extended) {$code=$code -bor 0xe000}
+        $code
+    })
+    Move-KbdScanEntries $kbdLayoutKey $journal $sources
 }
 
+if ($RemoveCapsLockMap -and $existingMap) {
+    Move-KbdScanEntries $kbdLayoutKey $journal @(0x3a) -ExpectedEntries @($oldCapsEntry)
+}
 "service: " + (Get-Service kbdralt -ErrorAction SilentlyContinue).Status
 
 @"
 
-Installed. A REBOOT IS REQUIRED: the driver reads the rule table in DriverEntry, and
-pnputil /restart-device will not re-read it.
+Reboot after first installation or a binary upgrade. Later profile changes apply live.
 
 AFTER REBOOT, verify the stack is kbdclass -> kbdralt -> <port driver>:
   Get-PnpDevice -Class Keyboard -Status OK | ForEach-Object {
@@ -250,7 +258,7 @@ or by hand:
   pnputil /enum-drivers                       # find the oemNN.inf whose Original Name is kbdralt.inf
   pnputil /delete-driver <oemNN.inf> /uninstall /force
   restore UpperFilters from $filterBackup
-  restore the Scancode Map from the .reg file above if you removed it
+  use uninstall.ps1 to restore saved Scancode Map entries
 
 IF THE KEYBOARD IS DEAD AFTER THE REBOOT: read RECOVERY.md. A second keyboard will not
 help — this is a class filter and it attaches to every keyboard in the machine.

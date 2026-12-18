@@ -1,6 +1,31 @@
-# Building kbdralt
+# Building KbdRAlt
 
-## Requirements
+## Editor and tests
+
+Use Windows x64 with the .NET 8 SDK. Building the editor does not require the WDK. From the repository root run these commands in PowerShell.
+
+```powershell
+dotnet publish gui/KbdRAlt.Config.csproj -c Release -r win-x64 --self-contained false
+dotnet run --project tests/Profiles -c Release
+dotnet run --project tests/KeyProbe -c Release
+dotnet run --project tests/Editor -c Release
+.\tests\ScancodeMap.Tests.ps1
+```
+
+The editor tests need an interactive Windows desktop. Pass `-- C:\temp\shots` after the editor test command to capture UI examples. The Scancode Map tests use a temporary key under HKCU. In an x64 Visual Studio developer shell, run the portable gesture tests with `cl /W4 /WX tests\GestureTests.c gestures.c /Fe:check-gestures.exe` followed by `.\check-gestures.exe`.
+
+## Signed preview packages
+
+[New-SignedRelease.ps1](New-SignedRelease.ps1) packages the unchanged v0.3.3 driver and builds the editor from a clean public checkout. Use PowerShell 7 with the x64 Windows SDK SignTool on PATH. Set `-DriverDir` to the extracted signed folder containing the SYS, INF and CAT, and choose a new output directory outside the checkout.
+
+```powershell
+.\New-SignedRelease.ps1 -DriverDir ..\signed\package -OutDir ..\artifacts
+```
+
+The release script pins the three signed input hashes. Rebuilding the driver creates an unsigned binary. Microsoft supplies the signature separately. The historical `New-Release.ps1` workflow is for unsigned lab builds. Use the signed workflow for this preview.
+
+## Driver toolchain
+
 
 - Visual Studio 2022 **Build Tools** (the full IDE is not needed) with the C++ workload
   and the Spectre-mitigated libraries
@@ -9,7 +34,7 @@
 - the driver platform toolset — see the gotcha below, this one is easy to miss
 
 ```
-msbuild kbdralt.vcxproj /p:Configuration=Release /p:Platform=x64 /t:Rebuild
+msbuild kbdralt.vcxproj /p:Configuration=Release /p:Platform=x64 /t:Rebuild /p:KbdRAltDriverVerDate=12/17/2026
 ```
 
 With static analysis:

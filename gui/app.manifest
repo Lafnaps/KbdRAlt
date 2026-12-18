@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
   <!-- Keep in step with <Version> in KbdRAlt.Config.csproj; New-Release.ps1 asserts it. -->
-  <assemblyIdentity version="0.1.0.0" name="KbdRAltConfig"/>
+  <assemblyIdentity version="0.3.3.0" name="KbdRAltConfig"/>
 
   <!--
     Deliberately NOT requireAdministrator.

@@ -11,11 +11,8 @@
     the state you do not want a keyboard stack in. So this script checks afterwards and
     repairs the value if pnputil left it behind.
 
-    deploy.ps1 saves the previous UpperFilters to ProgramData before changing it. This
-    reads the newest such file. If there is none, it falls back to kbdclass alone, which is
-    correct for any machine this driver could have been installed on: deploy.ps1 refuses to
-    install when a third-party keyboard filter is present, so there was never anything else
-    to preserve.
+    Read the current filter list before removing the package. Preserve its other filters
+    and merge saved Scancode Map entries with mappings configured since installation.
 
     Requires administrator rights. A reboot is required afterwards.
 
@@ -47,54 +44,21 @@ if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
 # --- 1. find the published name of our package ------------------------------
 # pnputil renames third-party INFs to oemNN.inf in the Driver Store; the original name is
 # only visible in the enumeration.
-$oem = $null
-$enum = pnputil /enum-drivers
-for ($i = 0; $i -lt $enum.Count; $i++) {
-    if ($enum[$i] -match 'Original Name:\s*kbdralt\.inf') {
-        for ($j = $i; $j -ge 0; $j--) {
-            if ($enum[$j] -match 'Published Name:\s*(oem\d+\.inf)') { $oem = $Matches[1]; break }
-        }
-        break
-    }
-}
+. (Join-Path $PSScriptRoot 'ScancodeMap.ps1')
+$packages=@(Get-WindowsDriver -Online -ErrorAction Stop | Where-Object {
+    [IO.Path]::GetFileName($_.OriginalFileName) -ieq 'kbdralt.inf' -and $_.Driver -match '^oem[0-9]+\.inf$' })
+$before=@((Get-ItemProperty $classKey).UpperFilters | Where-Object {$_ -and $_ -ne 'kbdralt'})
+if ($WhatIfOnly) { $packages.Driver; return }
 
-if ($oem) { "driver package: $oem" }
-else      { Write-Warning "no kbdralt.inf found in the driver store — it may already be removed" }
-
-# --- 2. what the UpperFilters value should become ---------------------------
-$backup = Get-ChildItem $env:ProgramData -Filter 'kbdralt-upperfilters-backup-*.txt' -ErrorAction SilentlyContinue |
-          Sort-Object LastWriteTime -Descending | Select-Object -First 1
-if ($backup) {
-    $restore = @(Get-Content $backup.FullName | Where-Object { $_ -ne '' })
-    "restore target: $($restore -join ', ')  (from $($backup.Name))"
-} else {
-    $restore = @('kbdclass')
-    "restore target: kbdclass  (no backup file found; this is the correct value anyway)"
+foreach ($package in $packages) {
+    & pnputil.exe /delete-driver $package.Driver /uninstall /force
+    if ($LASTEXITCODE -notin 0,3010) {throw "Failed to remove $($package.Driver), exit $LASTEXITCODE"}
 }
-if ($restore -contains 'kbdralt') {
-    Write-Warning "the backup itself lists kbdralt — ignoring it and restoring kbdclass alone"
-    $restore = @('kbdclass')
-}
-
-if ($WhatIfOnly) { "--- check only, nothing changed ---"; return }
-
-# --- 3. remove the package --------------------------------------------------
-if ($oem) {
-    "=== pnputil /delete-driver $oem /uninstall /force ==="
-    pnputil /delete-driver $oem /uninstall /force
-    if ($LASTEXITCODE -ne 0) { Write-Warning "pnputil returned $LASTEXITCODE — continuing to the registry repair" }
-}
-
-# --- 4. repair UpperFilters if pnputil left us in it ------------------------
-$after = @((Get-ItemProperty $classKey -ErrorAction SilentlyContinue).UpperFilters)
-if ($after -contains 'kbdralt') {
-    "UpperFilters still lists kbdralt — restoring"
-    Set-ItemProperty $classKey -Name UpperFilters -Value $restore -Type MultiString
-} elseif (-not $after) {
-    Write-Warning "UpperFilters is now empty; setting it to kbdclass so the keyboard class is intact"
-    Set-ItemProperty $classKey -Name UpperFilters -Value $restore -Type MultiString
-}
-"final UpperFilters: " + (((Get-ItemProperty $classKey).UpperFilters) -join ', ')
+$after=@((Get-ItemProperty $classKey).UpperFilters | Where-Object {$_ -and $_ -ne 'kbdralt'})
+if (!$after.Count) { $after=$before }
+if ($after -notcontains 'kbdclass') {$after+= 'kbdclass'}
+Set-ItemProperty -LiteralPath $classKey -Name UpperFilters -Type MultiString -Value $after
+Move-KbdScanEntries 'HKLM:\SYSTEM\CurrentControlSet\Control\Keyboard Layout' 'HKLM:\SOFTWARE\Lafnaps\KbdRAlt\Recovery' -Restore
 
 # --- 5. optional purge ------------------------------------------------------
 if ($Purge -and (Test-Path $serviceKey)) {

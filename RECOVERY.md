@@ -1,118 +1,47 @@
-# If your keyboard stops working
+# Restore keyboard input
 
-Read this before installing, not after. Print it, or open it on your phone — a machine
-with no keyboard is a bad place to be looking things up.
+Keep these instructions available on a second device. The class filter can affect **all** physical keyboards, including one you plug in after a problem starts. Do not rely on a spare keyboard or Safe Mode alone.
 
-## First, the thing that will not help
+## Windows starts and the mouse works
 
-**Plugging in a different keyboard changes nothing.** kbdralt is a *class* filter: it
-attaches to every keyboard device in the machine, including one you plug in afterwards,
-including a Bluetooth keyboard, including the virtual keyboard of a BMC or an RDP session.
-This is the instinctive first move and it is a dead end.
+1. At sign-in, choose **Accessibility → On-Screen Keyboard**. In a session use **Settings → Accessibility → Keyboard → On-screen keyboard**.
+2. If a binding caused the problem, open **KbdRAltConfig.exe**, choose **Pause** and review the set. If available, use **Sets → Restore previous**. For a temporary test, wait 15 seconds for rollback.
+3. To remove the driver, open an elevated PowerShell in the extracted full release folder. Review `.\uninstall.ps1 -WhatIfOnly` first. If the listed packages are correct, run `.\uninstall.ps1` and restart. Keep the scripts together. The uninstaller removes the class filter registration as well as the package.
 
-## The mouse still works. Use it.
+If the folder is missing, extract the full archive again from [Releases](https://github.com/Lafnaps/KbdRAlt/releases/tag/v0.3.3). Deleting the SYS file alone can leave a filter registration referencing a missing driver.
 
-### 1. On-Screen Keyboard
+## Windows cannot reach a usable session
 
-At the logon screen: the **accessibility button**, bottom right → **On-Screen Keyboard**.
-Inside a session: Win+U, or run `osk.exe`.
+Restore your VM checkpoint or use **System Restore** from **Troubleshoot → Advanced options** in the Windows Recovery Environment if you have a restore point. BitLocker may ask for your recovery key.
 
-OSK synthesises keystrokes above the driver stack, so it works even when the physical
-keyboard path is broken. Use it to type your password and then to run the commands below.
+### Advanced offline recovery
 
-### 2. Boot once without driver signature enforcement
+If a restore is unavailable, an administrator can remove only the KbdRAlt entry from the installed system's keyboard class filters. Use **Command Prompt** in the recovery environment. Check the Windows drive letter first. It can differ from the drive shown when Windows is running.
 
-If the machine boots but the keyboard is dead because the driver failed code integrity —
-or if it loaded and is misbehaving — this gets you a normal session in one reboot:
-
-Hold **Shift** while clicking Restart (or use the power menu on the logon screen with the
-mouse) → **Troubleshoot** → **Advanced options** → **Startup Settings** → **Restart** →
-choose **7** (*Disable driver signature enforcement*).
-
-This lasts exactly one boot, and it is unavailable while Secure Boot is on. It is not a
-fix; it is a working session in which you can uninstall.
-
-### 3. Uninstall
-
-From an elevated PowerShell (start it with the mouse; type with OSK):
-
-```powershell
-pnputil /enum-drivers
-```
-
-Find the entry whose **Original Name** is `kbdralt.inf` and note its published name
-(`oemNN.inf`), then:
-
-```powershell
-pnputil /delete-driver oemNN.inf /uninstall /force
-```
-
-Then put the keyboard class filters back:
-
-```powershell
-$k = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4D36E96B-E325-11CE-BFC1-08002BE10318}'
-(Get-ItemProperty $k).UpperFilters
-```
-
-If `kbdralt` is still listed, restore the value `deploy.ps1` saved before it changed
-anything — `%ProgramData%\kbdralt-upperfilters-backup-<timestamp>.txt`:
-
-```powershell
-Set-ItemProperty $k -Name UpperFilters -Value (Get-Content "$env:ProgramData\kbdralt-upperfilters-backup-<timestamp>.txt")
-```
-
-If that file is gone, `kbdclass` alone is the correct value for any machine this driver
-would have installed on — `deploy.ps1` refuses to install when any third-party keyboard
-filter is present, so there was nothing else to preserve.
-
-Reboot.
-
-## If the machine will not boot far enough for any of that
-
-Use Windows Recovery Environment. Its keyboard works: WinRE runs from its own boot image,
-whose registry knows nothing about kbdralt.
-
-Boot to WinRE (interrupt startup twice with the power button, or use installation media) →
-**Troubleshoot** → **Advanced options** → **Command Prompt**.
-
-On a BitLocker-encrypted machine you will be asked for the 48-digit recovery key here.
-This is the moment the warning in [INSTALL.md](INSTALL.md) was about.
-
-Load the installed system's registry and remove the filter:
-
-```
+```bat
+dir C:\Windows\System32\config\SYSTEM
 reg load HKLM\OFF C:\Windows\System32\config\SYSTEM
 reg query HKLM\OFF\Select /v Current
 ```
 
-That prints the active control set as a number — `0x1` means `ControlSet001`. Use it
-below; do not assume 001.
+Substitute the correct drive. If Current equals `0x1`, use ControlSet001. For `0x2` use ControlSet002, and so on. Inspect the value before making any change.
 
+```bat
+set "K=HKLM\OFF\ControlSet001\Control\Class\{4D36E96B-E325-11CE-BFC1-08002BE10318}"
+reg query "%K%" /v UpperFilters
 ```
-reg add "HKLM\OFF\ControlSet001\Control\Class\{4D36E96B-E325-11CE-BFC1-08002BE10318}" /v UpperFilters /t REG_MULTI_SZ /d "kbdclass" /f
+
+**Only when the original list contained just kbdclass and the current list contains exactly kbdralt and kbdclass**, restore that single original entry.
+
+```bat
+reg add "%K%" /v UpperFilters /t REG_MULTI_SZ /d kbdclass /f
+reg query "%K%" /v UpperFilters
+```
+
+If other filters are present, preserve them and their order. Consult the pre-installation backup in `ProgramData\kbdralt-upperfilters-backup-*.txt` on the Windows drive. If unsure, stop and get help. In all cases unload the hive before restarting.
+
+```bat
 reg unload HKLM\OFF
 ```
 
-Reboot. The driver's service can stay — with the filter removed from the class it is never
-attached to anything. Clean it up later from a working session.
-
-`C:` in WinRE is not always the Windows volume. Check with `dir C:\Windows` first, and try
-`D:` if it is not there.
-
-## Safe Mode
-
-Do not count on it. The Keyboard device class is listed under
-`HKLM\SYSTEM\CurrentControlSet\Control\SafeBoot\Minimal`, which means Safe Mode may well
-load this filter along with the rest of the keyboard stack — the option that looks like the
-obvious escape hatch may reproduce the exact problem you are escaping. Use On-Screen
-Keyboard, option 7, or WinRE, all of which are known to work.
-
-## Prevention, for next time
-
-Snapshot the VM before installing. On real hardware, create a restore point:
-
-```powershell
-Checkpoint-Computer -Description "before kbdralt"
-```
-
-and verify with `deploy.ps1 -WhatIfOnly` first — it checks everything and installs nothing.
+After input is restored, use the normal uninstaller to remove the package. See [installation and verification](INSTALL.md).

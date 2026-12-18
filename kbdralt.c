@@ -38,12 +38,7 @@ DriverEntry(
         return status;
     }
 
-    // The rule table is read once, before any device exists, so there are no
-    // concurrent readers yet. If the registry value is missing or invalid, the
-    // built-in right Alt -> Alt+Shift rule is substituted inside.
-    KbdRAltLoadRules(driver);
-
-    return STATUS_SUCCESS;
+    return KbdStartConfig(driver);
 }
 
 NTSTATUS
@@ -64,6 +59,13 @@ KbdRAltEvtDeviceAdd(
     //
     // We are a filter in the kbdclass stack.
     //
+    WDF_PNPPOWER_EVENT_CALLBACKS power;
+    WDF_PNPPOWER_EVENT_CALLBACKS_INIT(&power);
+    power.EvtDeviceSelfManagedIoInit = KbdAttachProfile;
+    power.EvtDeviceSelfManagedIoCleanup = KbdDetachProfile;
+    power.EvtDeviceD0Entry = KbdEnterD0;
+    power.EvtDeviceD0Exit = KbdLeaveD0;
+    WdfDeviceInitSetPnpPowerEventCallbacks(DeviceInit, &power);
     WdfFdoInitSetFilter(DeviceInit);
 
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&deviceAttributes, DEVICE_EXTENSION);
@@ -75,6 +77,17 @@ KbdRAltEvtDeviceAdd(
 
     devExt = DeviceGetContext(hDevice);
     devExt->WdfDevice = hDevice;
+    KbdRAltFillDefault(&devExt->Active);
+    KeInitializeEvent(&devExt->Idle, NotificationEvent, TRUE);
+    KeInitializeMutex(&devExt->StopMutex, 0);
+    WDF_TIMER_CONFIG timer;
+    WDF_TIMER_CONFIG_INIT(&timer, KbdInputTimer);
+    timer.AutomaticSerialization = FALSE;
+    WDF_OBJECT_ATTRIBUTES timerAttr;
+    WDF_OBJECT_ATTRIBUTES_INIT(&timerAttr);
+    timerAttr.ParentObject = hDevice;
+    status = WdfTimerCreate(&timer, &timerAttr, &devExt->Timer);
+    if (!NT_SUCCESS(status)) return status;
 
     //
     // A queue only for IOCTL_INTERNAL_KEYBOARD_CONNECT (and other internal device
@@ -83,9 +96,12 @@ KbdRAltEvtDeviceAdd(
     WDF_IO_QUEUE_CONFIG_INIT_DEFAULT_QUEUE(&ioQueueConfig, WdfIoQueueDispatchParallel);
     ioQueueConfig.EvtIoInternalDeviceControl = KbdRAltEvtIoInternalDeviceControl;
 
+    WDF_OBJECT_ATTRIBUTES queueAttr;
+    WDF_OBJECT_ATTRIBUTES_INIT(&queueAttr);
+    queueAttr.ExecutionLevel = WdfExecutionLevelPassive;
     status = WdfIoQueueCreate(hDevice,
                               &ioQueueConfig,
-                              WDF_NO_OBJECT_ATTRIBUTES,
+                              &queueAttr,
                               WDF_NO_HANDLE);
     return status;
 }
@@ -100,10 +116,12 @@ KbdRAltEvtIoInternalDeviceControl(
     )
 {
     PDEVICE_EXTENSION devExt;
-    PCONNECT_DATA connectData = NULL;
+    PVOID inputBuffer;
+    PCONNECT_DATA connectData;
     NTSTATUS status = STATUS_SUCCESS;
     size_t length;
     WDFDEVICE hDevice;
+    KIRQL irql;
     BOOLEAN forwardRequest = FALSE;
     WDF_REQUEST_SEND_OPTIONS options;
     WDFIOTARGET target;
@@ -123,20 +141,24 @@ KbdRAltEvtIoInternalDeviceControl(
     //
     case IOCTL_INTERNAL_KEYBOARD_CONNECT:
 
-        if (devExt->UpperConnectData.ClassService != NULL) {
-            status = STATUS_SHARING_VIOLATION;
-            break;
-        }
-
         status = WdfRequestRetrieveInputBuffer(Request,
                                                sizeof(CONNECT_DATA),
-                                               &connectData,
+                                               &inputBuffer,
                                                &length);
         if (!NT_SUCCESS(status)) {
             break;
         }
+        connectData = inputBuffer;
 
+        KeAcquireSpinLock(&KbdConfigLock, &irql);
+        if (devExt->UpperConnectData.ClassService) {
+            KeReleaseSpinLock(&KbdConfigLock, irql);
+            status = STATUS_SHARING_VIOLATION;
+            break;
+        }
         devExt->UpperConnectData = *connectData;
+        devExt->Stopping = FALSE;
+        KeReleaseSpinLock(&KbdConfigLock, irql);
 
         connectData->ClassDeviceObject = WdfDeviceWdmGetDeviceObject(hDevice);
         // ClassService is declared PVOID, so assigning a function pointer directly
@@ -157,8 +179,10 @@ KbdRAltEvtIoInternalDeviceControl(
     // instead of dereferencing garbage.
     //
     case IOCTL_INTERNAL_KEYBOARD_DISCONNECT:
+        KbdStopInput(devExt);
+        KeAcquireSpinLock(&KbdConfigLock, &irql);
         RtlZeroMemory(&devExt->UpperConnectData, sizeof(devExt->UpperConnectData));
-        RtlZeroMemory(devExt->Held, sizeof(devExt->Held));
+        KeReleaseSpinLock(&KbdConfigLock, irql);
         forwardRequest = TRUE;
         break;
 
@@ -184,202 +208,4 @@ KbdRAltEvtIoInternalDeviceControl(
     }
 
     WdfRequestComplete(Request, status);
-}
-
-//
-// Helper: fill one KEYBOARD_INPUT_DATA from a template, but with a new scan code,
-// extended flag and make/break bit.
-//
-static VOID
-MakeKey(
-    _Out_ PKEYBOARD_INPUT_DATA dst,
-    _In_ PKEYBOARD_INPUT_DATA templ,
-    _In_ USHORT scanCode,
-    _In_ BOOLEAN extended,
-    _In_ BOOLEAN keyUp
-    )
-{
-    *dst = *templ;
-    dst->MakeCode = scanCode;
-    // Rebuild the flags from scratch: never carry KEY_E1 over, set KEY_E0 only when
-    // the rule says so, and set the break bit according to keyUp.
-    dst->Flags = (USHORT)((keyUp ? KEY_BREAK : KEY_MAKE) | (extended ? KEY_E0 : 0));
-}
-
-//
-// Find the rule for an input event. NULL means there is no rule and the key should
-// pass through untouched.
-//
-static const KBDRALT_RULE *
-FindRule(
-    _In_ PKBDRALT_RULETABLE table,
-    _In_ PKEYBOARD_INPUT_DATA p,
-    _Out_ PULONG index
-    )
-{
-    ULONG i;
-    USHORT ext = (USHORT)(((p->Flags & KEY_E0) != 0) ? 1 : 0);
-
-    *index = 0;
-
-    if (table == NULL) {
-        return NULL;
-    }
-    for (i = 0; i < table->Count; i++) {
-        if (table->Rule[i].InScan == p->MakeCode &&
-            table->Rule[i].InExtended == ext) {
-            *index = i;
-            return &table->Rule[i];
-        }
-    }
-    return NULL;
-}
-
-//
-// Hand the accumulated events up to kbdclass and reset the counter.
-// The cast goes through PVOID because ClassService is declared PVOID and a direct
-// cast trips C4152.
-//
-static VOID
-FlushUp(
-    _In_ PDEVICE_EXTENSION devExt,
-    _In_reads_(*count) PKEYBOARD_INPUT_DATA buf,
-    _Inout_ PULONG count
-    )
-{
-    ULONG consumedByUpper = 0;
-    PSERVICE_CALLBACK_ROUTINE upperCallback;
-
-    if (*count == 0) {
-        return;
-    }
-
-    upperCallback =
-        (PSERVICE_CALLBACK_ROUTINE)(PVOID)devExt->UpperConnectData.ClassService;
-
-    (*upperCallback)(devExt->UpperConnectData.ClassDeviceObject,
-                     buf,
-                     buf + *count,
-                     &consumedByUpper);
-    *count = 0;
-}
-
-//
-// ServiceCallback — the interception point. Driven by the rule table (g_Rules).
-//
-// Chord mode (this is how right Alt -> Alt+Shift works):
-//   * the make and every auto-repeat are swallowed silently;
-//   * on break the ENTIRE sequence is emitted at once: all makes in order, then all
-//     breaks in reverse.
-// Auto-repeat stops being a problem by construction: however many makes arrive, the
-// chord fires exactly once, on release. And nothing stays held down in the system
-// between press and release. The trade-off is deliberate: the key stops working as a
-// modifier, because it is given over entirely to the chord.
-//
-// Remap mode is a plain substitution: make -> make, break -> break.
-//
-// On AltGr — measured on real hardware with altgr-probe.ps1 (Raw Input against
-// WH_KEYBOARD_LL, 923 events):
-//
-//   * a real Ctrl from the keyboard -> sc=0x1D, visible in BOTH Raw Input and the hook;
-//   * the AltGr Ctrl                -> sc=0x21D, visible ONLY in the hook; that scan
-//                                      code never appears in Raw Input at all.
-//
-// So there is no separate hardware LCtrl: the keyboard sends a single E0 38 scan code
-// and the Ctrl is born higher up, when the scan code is mapped to a virtual key. We
-// replace E0 38 before VK_RMENU is ever produced, so the AltGr synthesis never happens
-// and there is nothing to suppress. No AltGr-specific code is needed here — and adding
-// it would be wrong: swallowing a real Ctrl (sc=0x1D) would break Ctrl+C.
-//
-#define KBDRALT_MAX_OUT 32
-
-VOID
-KbdRAltServiceCallback(
-    _In_ PDEVICE_OBJECT DeviceObject,
-    _In_ PKEYBOARD_INPUT_DATA InputDataStart,
-    _In_ PKEYBOARD_INPUT_DATA InputDataEnd,
-    _Inout_ PULONG InputDataConsumed
-    )
-{
-    PDEVICE_EXTENSION devExt;
-    WDFDEVICE hDevice;
-    KEYBOARD_INPUT_DATA out[KBDRALT_MAX_OUT];
-    ULONG outCount = 0;
-    PKEYBOARD_INPUT_DATA p;
-    PKBDRALT_RULETABLE table;
-
-    hDevice = WdfWdmDeviceGetWdfDeviceHandle(DeviceObject);
-    devExt = DeviceGetContext(hDevice);
-
-    //
-    // Guard: if CONNECT never completed there is nobody to call upward. Bail out
-    // quietly and mark the input consumed, rather than dereferencing NULL.
-    //
-    if (devExt->UpperConnectData.ClassService == NULL) {
-        *InputDataConsumed = (ULONG)(InputDataEnd - InputDataStart);
-        return;
-    }
-
-    // Read the pointer ONCE for the whole buffer: the table is immutable and updates
-    // swap the pointer wholesale, so processing a single buffer always sees one
-    // consistent rule set.
-    table = g_Rules;
-
-    for (p = InputDataStart; p < InputDataEnd; p++) {
-
-        ULONG ruleIdx = 0;
-        const KBDRALT_RULE *rule = FindRule(table, p, &ruleIdx);
-        BOOLEAN keyUp;
-        ULONG i;
-
-        if (rule == NULL) {
-            if (outCount + 1 > KBDRALT_MAX_OUT) {
-                FlushUp(devExt, out, &outCount);
-            }
-            out[outCount++] = *p;
-            continue;
-        }
-
-        keyUp = (BOOLEAN)((p->Flags & KEY_BREAK) != 0);
-
-        if (rule->Mode == KbdRAltModeRemap) {
-            if (outCount + 1 > KBDRALT_MAX_OUT) {
-                FlushUp(devExt, out, &outCount);
-            }
-            MakeKey(&out[outCount++], p,
-                    rule->Out[0].Scan,
-                    (BOOLEAN)(rule->Out[0].Extended != 0),
-                    keyUp);
-            continue;
-        }
-
-        // --- KbdRAltModeChord ---
-
-        if (!keyUp) {
-            devExt->Held[ruleIdx] = TRUE;   // make or auto-repeat — swallow it
-            continue;
-        }
-
-        if (!devExt->Held[ruleIdx]) {
-            continue;                        // a break with no make of ours
-        }
-        devExt->Held[ruleIdx] = FALSE;
-
-        // The whole sequence at once: makes in order, breaks in reverse.
-        if (outCount + rule->OutCount * 2 > KBDRALT_MAX_OUT) {
-            FlushUp(devExt, out, &outCount);
-        }
-        for (i = 0; i < rule->OutCount; i++) {
-            MakeKey(&out[outCount++], p, rule->Out[i].Scan,
-                    (BOOLEAN)(rule->Out[i].Extended != 0), FALSE);
-        }
-        for (i = rule->OutCount; i > 0; i--) {
-            MakeKey(&out[outCount++], p, rule->Out[i - 1].Scan,
-                    (BOOLEAN)(rule->Out[i - 1].Extended != 0), TRUE);
-        }
-    }
-
-    FlushUp(devExt, out, &outCount);
-
-    *InputDataConsumed = (ULONG)(InputDataEnd - InputDataStart);
 }

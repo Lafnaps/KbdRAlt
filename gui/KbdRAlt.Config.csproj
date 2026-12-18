@@ -3,6 +3,12 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <!-- WindowsDesktop already requires NETCore. Name the installable desktop
+         package in the host's missing-framework dialog. -->
+    <AlwaysIncludeCoreFrameworkInRuntimeConfig>false</AlwaysIncludeCoreFrameworkInRuntimeConfig>
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -10,19 +16,23 @@
     <AssemblyName>KbdRAltConfig</AssemblyName>
     <RootNamespace>KbdRAlt.Config</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <!-- Kept in step with the driver's KbdRAltVersion (kbdralt.vcxproj) and with the
-         release tag, so "which version do you have?" has one answer rather than three. -->
-    <Version>0.1.0</Version>
+    <!-- UI-only release. The signed 0.3.3 driver and the profile format stay unchanged. -->
+    <Version>0.3.3-ui.6</Version>
     <Company>Lafnaps</Company>
     <Product>kbdralt configurator</Product>
     <Copyright>Copyright (c) 2026 Lafnaps. AGPL-3.0-or-later</Copyright>
     <!-- No external packages on purpose: the tool must build offline from a clean
          checkout, and a configurator for a kernel driver should not pull in a
          dependency tree it does not need. -->
-    <!-- A separate .pdb makes the assembly record the ABSOLUTE path it was built at, so a
-         published binary would carry the maintainer's directory layout. Embedding costs
-         about 20 KB and keeps stack traces from users readable. -->
-    <DebugType>embedded</DebugType>
+    <!-- Keep portable symbols in bin for diagnostics, outside the single-file distribution.
+         Map the absolute checkout path in the CodeView record and portable PDB. -->
+    <DebugType>portable</DebugType>
+    <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
+    <PathMap>$(MSBuildProjectDirectory)=/_/gui</PathMap>
   </PropertyGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="Localization/*.json" LogicalName="KbdRAlt.Locale.%(Filename).json" WithCulture="false"/>
+    <InternalsVisibleTo Include="Editor.Tests"/>
+  </ItemGroup>
 </Project>

@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Lafnaps
 
 <#
-    New-Release.ps1 — build the downloadable artifacts for a GitHub release.
+    Legacy unsigned build workflow (v0.1). For v0.3.3 see New-SignedRelease.ps1.
 
     HOW THIS DIFFERS FROM THE OTHER TWO PACKAGE SCRIPTS:
       package-and-sign.ps1      builds a TEST-SIGNED package for a lab machine.
@@ -209,54 +209,31 @@ Ok "no local paths embedded in kbdralt.sys"
 # --- 2. GUI -----------------------------------------------------------------
 $gui   = Join-Path $src 'gui\KbdRAlt.Config.csproj'
 $guiFd = Join-Path $WorkDir 'out\gui-fd'
-$guiSc = Join-Path $WorkDir 'out\gui-sc'
 
-Step "GUI: publish framework-dependent"
-& dotnet publish $gui -c Release -r win-x64 --self-contained false -o $guiFd -v quiet --nologo
+Step "GUI: publish compact Windows x64 executable"
+& dotnet publish $gui -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o $guiFd -v quiet --nologo
 if ($LASTEXITCODE -ne 0) { throw "GUI publish (framework-dependent) failed" }
 
-Step "GUI: publish self-contained, single file"
-# Self-contained pulls .NET runtime packs from NuGet. That does not add a dependency to the
-# shipped app or to a normal source build, but this step does need a network or a warm
-# package cache.
-& dotnet publish $gui -c Release -r win-x64 --self-contained true `
-    -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
-    -p:EnableCompressionInSingleFile=true -o $guiSc -v quiet --nologo
-if ($LASTEXITCODE -ne 0) { throw "GUI publish (self-contained) failed" }
-
 Step "GUI: verify"
-$guiDll = Join-Path $guiFd 'KbdRAltConfig.dll'
-if (-not (Test-Path $guiDll)) { throw "$guiDll was not produced" }
-$guiVer = (Get-Item $guiDll).VersionInfo.FileVersion
+$guiExe = Get-Item -LiteralPath (Join-Path $guiFd 'KbdRAltConfig.exe') -ErrorAction Stop
+if (@(Get-ChildItem -LiteralPath $guiFd -Force).Count -ne 1) {
+    throw "The compact GUI publish must contain a single executable."
+}
+$guiVer = $guiExe.VersionInfo.FileVersion
 if ($guiVer -ne $version4) { throw "GUI FileVersion is '$guiVer', expected '$version4'" }
 Ok "GUI FileVersion = $guiVer"
 
 # The SDK appends the commit to ProductVersion. Since we built from a clean clone of the
 # public repo, it must be the published commit — that is the check that the whole
 # clone-first design exists to make possible.
-$guiProduct = (Get-Item $guiDll).VersionInfo.ProductVersion
+$guiProduct = $guiExe.VersionInfo.ProductVersion
 if ($guiProduct -notmatch [regex]::Escape($commit)) {
     throw "GUI ProductVersion is '$guiProduct' but the build commit is $commit"
 }
 Ok "GUI ProductVersion = $guiProduct"
 
-$scExe = Join-Path $guiSc 'KbdRAltConfig.exe'
-if (-not (Test-Path $scExe)) { throw "$scExe was not produced" }
-$scCfg = Join-Path $guiSc 'KbdRAltConfig.runtimeconfig.json'
-if (Test-Path $scCfg) {
-    # A genuinely self-contained publish has no runtimeconfig beside the exe. If one is
-    # there, the "no runtime needed" asset silently needs a runtime — which is exactly the
-    # mistake the documented publish command made once already.
-    throw "the self-contained output still has a runtimeconfig.json — it is framework-dependent"
-}
-Ok "self-contained build carries its own runtime ($([math]::Round((Get-Item $scExe).Length/1MB,1)) MB)"
-
-Get-ChildItem $guiFd, $guiSc -Filter '*.pdb' -ErrorAction SilentlyContinue | ForEach-Object {
-    Write-Warning "removing stray symbol file: $($_.Name)"
-    Remove-Item $_.FullName -Force
-}
-Assert-NoAbsolutePaths $guiDll 'the GUI assembly'
-Ok "no local paths embedded in the GUI assembly"
+Assert-NoAbsolutePaths $guiExe.FullName 'the GUI executable'
+Ok "compact GUI: $($guiExe.Length) bytes, no local paths embedded"
 
 # --- 2a. the scripts must survive Windows PowerShell 5.1 --------------------
 # This project has been bitten by it three times. Windows PowerShell 5.1 reads a .ps1
@@ -286,8 +263,7 @@ New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
 $stageRoot   = Join-Path $WorkDir 'stage'
 $driverStage = Join-Path $stageRoot "kbdralt-driver-$Version-x64-unsigned"
 $fdStage     = Join-Path $stageRoot "kbdralt-config-$Version-win-x64"
-$scStage     = Join-Path $stageRoot "kbdralt-config-$Version-win-x64-self-contained"
-foreach ($d in $driverStage, $fdStage, $scStage) {
+foreach ($d in $driverStage, $fdStage) {
     if (Test-Path $d) { Remove-Item $d -Recurse -Force }
     New-Item -ItemType Directory -Path $d -Force | Out-Null
 }
@@ -317,24 +293,23 @@ New-Release.ps1 reproduces these artifacts from that commit.
 # Staged by explicit filename — never by archiving x64\, which also holds .obj, .pdb, logs
 # and a stale Debug tree.
 Copy-Item $sys, $inf $driverStage
-foreach ($f in 'package-and-sign.ps1', 'deploy.ps1', 'uninstall.ps1', 'Set-KbdRAltRules.ps1',
+foreach ($f in 'package-and-sign.ps1', 'deploy.ps1', 'uninstall.ps1', 'Set-KbdRAltRules.ps1', 'Set-KbdRAltProfile.ps1', 'ScancodeMap.ps1', 'PROFILES-0.3.md',
                'INSTALL.md', 'RECOVERY.md', 'README.md') {
     $p = Join-Path $src $f
     if (-not (Test-Path $p)) { throw "$f is missing from the published tree — cannot stage the driver archive" }
     Copy-Item $p $driverStage
 }
+Copy-Item (Join-Path $src 'examples/caps-navigation.json') $fdStage
 Copy-Item $license $driverStage
 $sourceNote | Set-Content (Join-Path $driverStage 'SOURCE.txt') -Encoding UTF8
 
-Copy-Item (Join-Path $guiFd '*') $fdStage -Recurse
-Copy-Item $scExe $scStage
-foreach ($d in $fdStage, $scStage) {
-    Copy-Item $license $d
-    Copy-Item (Join-Path $src 'gui\README.md') $d
-    $sourceNote | Set-Content (Join-Path $d 'SOURCE.txt') -Encoding UTF8
-}
+Copy-Item -LiteralPath $guiExe.FullName -Destination $fdStage
+Copy-Item (Join-Path $src 'Set-KbdRAltProfile.ps1'), (Join-Path $src 'PROFILES-0.3.md') $fdStage
+Copy-Item $license $fdStage
+Copy-Item (Join-Path $src 'gui\README.md') $fdStage
+$sourceNote | Set-Content (Join-Path $fdStage 'SOURCE.txt') -Encoding UTF8
 
-foreach ($d in $driverStage, $fdStage, $scStage) {
+foreach ($d in $driverStage, $fdStage) {
     "  {0}: {1} files" -f (Split-Path $d -Leaf), (Get-ChildItem $d -Recurse -File).Count
 }
 
@@ -343,7 +318,7 @@ Step "archives"
 # Archive the FOLDER, not its contents: extracting must produce one directory, not scatter
 # a dozen loose files into the user's Downloads.
 $zips = @()
-foreach ($d in $driverStage, $fdStage, $scStage) {
+foreach ($d in $driverStage, $fdStage) {
     $zip = Join-Path $OutDir ((Split-Path $d -Leaf) + '.zip')
     Compress-Archive -Path $d -DestinationPath $zip -CompressionLevel Optimal
     $zips += $zip
@@ -383,6 +358,5 @@ would upload all of them.
       --notes-file "$notes" ``
       "$OutDir\kbdralt-driver-$Version-x64-unsigned.zip" ``
       "$OutDir\kbdralt-config-$Version-win-x64.zip" ``
-      "$OutDir\kbdralt-config-$Version-win-x64-self-contained.zip" ``
       "$sumFile"
 "@

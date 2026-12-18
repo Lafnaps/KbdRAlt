@@ -27,14 +27,15 @@ public partial class CaptureWindow : Window
         _capture.Captured += OnCaptured;
         _capture.Cancelled += () => { if (IsLoaded) Cancel_Click(this, new RoutedEventArgs()); };
 
-        Loaded += (_, _) =>
+        Activated += (_, _) =>
         {
             if (!_capture.Start())
             {
-                Result.Text = "could not install the keyboard hook";
-                Result.Foreground = System.Windows.Media.Brushes.Firebrick;
+                Result.Text = Loc.T("CaptureFailed");
+                Result.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty,"Alert");
             }
         };
+        Deactivated += (_, _) => _capture.Stop();
         Closed += (_, _) => _capture.Dispose();
     }
 

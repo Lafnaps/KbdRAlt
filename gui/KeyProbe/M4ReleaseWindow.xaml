@@ -1,0 +1,34 @@
+<Window FlowDirection="{DynamicResource UiFlow}" Language="{DynamicResource UiLanguage}"
+    x:Class="KbdRAlt.Config.KeyProbe.M4ReleaseWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="{DynamicResource Ui.M4Title}"
+ Width="700" Height="500" MinWidth="590" MinHeight="460" WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource Dialog}" Foreground="{DynamicResource Ink}" UseLayoutRounding="True" FontSize="13">
+  <Window.Resources><ResourceDictionary Source="../Profiles/Theme.xaml"/></Window.Resources>
+ <Border Background="{DynamicResource Dialog}" Padding="20"><DockPanel>
+  <StackPanel DockPanel.Dock="Top">
+   <TextBlock Text="{DynamicResource Ui.M4Header}" FontSize="22" FontWeight="SemiBold"/>
+   <TextBlock Margin="0,6,0,12" TextWrapping="Wrap"
+    Text="{DynamicResource Ui.M4Help}"/>
+  </StackPanel>
+  <WrapPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+   <Button Style="{StaticResource Primary}" x:Name="StartButton" Click="Start_Click" Content="{DynamicResource Ui.StartTest}"/>
+   <Button Margin="8,0" x:Name="StopButton" Click="Stop_Click" Content="{DynamicResource Ui.StopTest}" IsEnabled="False"/>
+   <Button x:Name="ExportButton" Click="Export_Click" Content="{DynamicResource Ui.SaveJson}" IsEnabled="False"/>
+  </WrapPanel>
+  <StackPanel>
+   <Border Padding="12" Background="{DynamicResource SoftFill}" CornerRadius="4">
+    <StackPanel>
+     <TextBlock x:Name="Step" Text="{DynamicResource Ui.BeforeM4}"/>
+     <TextBlock x:Name="Cue" FontSize="23" FontWeight="SemiBold" TextWrapping="Wrap" Text="{DynamicResource Ui.Ready}"/>
+     <TextBlock x:Name="Counter" Margin="0,4,0,0"/>
+    </StackPanel>
+   </Border>
+   <Button x:Name="MarkButton" IsEnabled="False" Margin="0,10,0,0" HorizontalAlignment="Left"
+    Content="{DynamicResource Ui.Marker}" PreviewMouseLeftButtonDown="Mark_MouseDown"
+    ToolTip="{DynamicResource Ui.MarkHint}"/>
+   <TextBlock x:Name="Details" TextWrapping="Wrap" Margin="0,8,0,0"
+    Text="{DynamicResource Ui.M4Note}"/>
+  </StackPanel>
+ </DockPanel></Border>
+</Window>

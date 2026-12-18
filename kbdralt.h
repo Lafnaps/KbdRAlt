@@ -18,6 +18,9 @@
 #include <wdf.h>
 #include <kbdmou.h>
 #include <ntddkbd.h>
+#include "gestures.h"
+typedef struct { const KgRule *rules; ULONG count; } KBD_ROWS;
+typedef struct { BOOLEAN enabled; KBD_ROWS global, local; } KBD_VIEW;
 
 //
 // Set-1 scan codes used by the built-in fallback rule.
@@ -35,7 +38,7 @@
 // Registry: HKLM\SYSTEM\CurrentControlSet\Services\kbdralt\Parameters
 //           value "Rules", REG_BINARY = KBDRALT_RULES
 //
-// The blob is read once, at driver start. If the value is missing or fails
+// Version 0.2 reloads on registry changes. If the initial value is missing or fails
 // validation, the built-in rule (right Alt -> Alt+Shift) is used instead, so the
 // driver never degrades into doing something unpredictable.
 // ---------------------------------------------------------------------------
@@ -45,9 +48,8 @@
 #define KBDRALT_MAX_OUT_PER_RULE   8
 
 typedef enum _KBDRALT_MODE {
-    // Press and every auto-repeat are swallowed; on release the entire output
-    // sequence is emitted as one chord: all makes in order, then all breaks in
-    // reverse. This is how right Alt -> Alt+Shift works.
+    // The first press emits the entire chord (makes in order, breaks in reverse).
+    // Suppress auto-repeat and the source release.
     KbdRAltModeChord = 0,
 
     // Plain key-for-key substitution: make -> make, break -> break. The output
@@ -91,7 +93,12 @@ typedef struct _KBDRALT_RULETABLE {
     KBDRALT_RULE Rule[KBDRALT_MAX_RULES];
 } KBDRALT_RULETABLE, *PKBDRALT_RULETABLE;
 
-extern PKBDRALT_RULETABLE g_Rules;
+// All mutable input state and the active device table are protected by this lock.
+extern KSPIN_LOCK KbdConfigLock;
+extern KEVENT KbdConfigWake;
+extern ULONG KbdKeysDown;
+extern BOOLEAN KbdConfigPending;
+
 
 // ---------------------------------------------------------------------------
 // Filter device context
@@ -104,10 +111,25 @@ typedef struct _DEVICE_EXTENSION {
     // ServiceCallback and keep the original so we can call it after translating.
     CONNECT_DATA UpperConnectData;
 
-    // Per chord-mode rule: is its input key currently held? This is what makes
-    // auto-repeat a non-issue — the chord is emitted exactly once, on release.
-    // The state is per device, not global.
-    BOOLEAN Held[KBDRALT_MAX_RULES];
+    KgState Input;
+    KBD_VIEW View, PreparedView;
+    WDFTIMER Timer;
+    ULONGLONG TimerAt;
+    KEVENT Idle;
+    KMUTEX StopMutex;
+    BOOLEAN Draining, Stopping, Busy;
+    LIST_ENTRY Link;
+    UNICODE_STRING Instance;
+    WDFMEMORY InstanceMemory;
+    KBDRALT_RULETABLE Active;
+    KBDRALT_RULETABLE Candidate;
+    KBDRALT_RULETABLE BeforeTrial;
+    ULONG BeforeTrialSource;
+    BOOLEAN RestoreBeforeTrial;
+    ULONG ActiveSource;
+    ULONG CandidateSource;
+    NTSTATUS ConfigError;
+    BOOLEAN Linked;
 
 } DEVICE_EXTENSION, *PDEVICE_EXTENSION;
 
@@ -130,8 +152,18 @@ KbdRAltServiceCallback(
     _Inout_ PULONG InputDataConsumed
     );
 
-_IRQL_requires_max_(PASSIVE_LEVEL)
-VOID
-KbdRAltLoadRules(
-    _In_ WDFDRIVER Driver
-    );
+
+VOID KbdRAltFillDefault(_Out_ PKBDRALT_RULETABLE table);
+NTSTATUS KbdRAltParseRules(const VOID *data, ULONG length, PKBDRALT_RULETABLE table);
+NTSTATUS KbdStartConfig(WDFDRIVER driver);
+void KbdLookup(void *context, unsigned layer, unsigned key, KgRule *out);
+void KbdBindAdvanced(PDEVICE_EXTENSION dev);
+void KbdInitAdvanced(WDFKEY runtime);
+void KbdRefreshAdvanced(WDFKEY key, WDFKEY runtime, PLIST_ENTRY devices, LONGLONG *expiry);
+void KbdFreeAdvanced(void);
+void KbdStopInput(PDEVICE_EXTENSION dev);
+EVT_WDF_DEVICE_D0_ENTRY KbdEnterD0;
+EVT_WDF_TIMER KbdInputTimer;
+EVT_WDF_DEVICE_SELF_MANAGED_IO_INIT KbdAttachProfile;
+EVT_WDF_DEVICE_SELF_MANAGED_IO_CLEANUP KbdDetachProfile;
+EVT_WDF_DEVICE_D0_EXIT KbdLeaveD0;

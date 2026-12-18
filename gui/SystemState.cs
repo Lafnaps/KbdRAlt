@@ -62,7 +62,7 @@ internal static class ServiceQuery
                     5 => "ContinuePending",
                     6 => "PausePending",
                     7 => "Paused",
-                    _ => $"state {st.dwCurrentState}",
+                    _ => Loc.F("ServiceState",st.dwCurrentState),
                 };
             }
             finally { CloseServiceHandle(svc); }
@@ -76,7 +76,33 @@ public static class SystemState
 {
     private const string ParametersKey =
         @"SYSTEM\CurrentControlSet\Services\kbdralt\Parameters";
-    private const string ValueName = "Rules";
+    public const string Global = "Rules";
+    public static string Target { get; set; } = Global;
+
+    public static string[] Devices()
+    {
+        using var key = Registry.LocalMachine.OpenSubKey(ParametersKey + @"\Runtime");
+        using var stored = Registry.LocalMachine.OpenSubKey(ParametersKey);
+        return (key?.GetValueNames() ?? []).Where(id => !id.StartsWith(':')).Concat((stored?.GetValueNames() ?? [])
+            .Where(n => n.StartsWith("Device:", StringComparison.OrdinalIgnoreCase)).Select(n => n[7..]))
+            .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    public static string? Applied(string instance)
+    {
+        using var key = Registry.LocalMachine.OpenSubKey(ParametersKey + @"\Runtime");
+        if (key?.GetValue(instance) is not byte[] { Length: 16 } b) return null;
+        var src = BitConverter.ToUInt32(b);
+        var name = (src & 7) switch { 1 => Loc.T("GlobalRules"), 2 => Loc.T("DeviceProfile"), 3 => Loc.T("Passthrough"), _ => Loc.T("DefaultRule") };
+        var error = BitConverter.ToUInt32(b, 12);
+        return $"{name}{((src & 8) != 0 ? Loc.T("PreviewSuffix") : "")} · {BitConverter.ToUInt32(b,4):X8}"
+            + (error != 0 ? Loc.F("CodeRejected",error) : BitConverter.ToUInt32(b,8) != 0 ? Loc.T("WaitRelease") : "");
+    }
+    public static bool IsBypassed()
+    {
+        using var key = Registry.LocalMachine.OpenSubKey(ParametersKey);
+        return key?.GetValue("Bypass") is int n && n == 1;
+    }
     private const string KeyboardLayoutKey =
         @"SYSTEM\CurrentControlSet\Control\Keyboard Layout";
     private const string KeyboardClassKey =
@@ -93,23 +119,37 @@ public static class SystemState
     public static byte[]? ReadBlob()
     {
         using var key = Registry.LocalMachine.OpenSubKey(ParametersKey);
-        return key?.GetValue(ValueName) as byte[];
+        return key?.GetValue(Target) as byte[];
     }
 
-    public static void WriteBlob(byte[] blob)
+    public static void Apply(string op, string target, byte[]? blob)
     {
+        if (target != Global && !(target.StartsWith("Device:", StringComparison.Ordinal) &&
+            target.Length <= 206 && target.Length > 7 && !target.Any(char.IsControl)))
+            throw new ArgumentException(Loc.T("InvalidProfile"));
         using var key = Registry.LocalMachine.CreateSubKey(ParametersKey, writable: true)
-            ?? throw new InvalidOperationException("cannot open the driver's Parameters key");
-        key.SetValue(ValueName, blob, RegistryValueKind.Binary);
+            ?? throw new InvalidOperationException(Loc.T("NoParams"));
+        if (op == "enable" || op == "bypass") {
+            key.SetValue("Bypass", op == "bypass" ? 1 : 0, RegistryValueKind.DWord);
+            return;
+        }
+        if (Profiles.ProfileStore.Active != Guid.Empty) throw new InvalidOperationException(Loc.T("UseEditor"));
+        if (op == "reset") {
+            key.DeleteValue(target, false);
+            key.DeleteValue("Trial:" + target, false);
+            return;
+        }
+        if (op != "save" && op != "preview") throw new ArgumentException(Loc.T("UnknownOp"));
+        if (blob is null || blob.Length > Limits.HeaderSize + Limits.MaxRules * Limits.RuleSize ||
+            BlobSerializer.TryParse(blob, out _) is null) throw new ArgumentException(Loc.T("InvalidTable"));
+        if (op == "preview") {
+            var expires = BitConverter.GetBytes(DateTime.UtcNow.AddSeconds(15).ToFileTimeUtc());
+            key.SetValue("Trial:" + target, expires.Concat(blob).ToArray(), RegistryValueKind.Binary);
+        } else {
+            key.SetValue(target, blob, RegistryValueKind.Binary);
+            key.DeleteValue("Trial:" + target, false);
+        }
     }
-
-    public static void DeleteBlob()
-    {
-        using var key = Registry.LocalMachine.OpenSubKey(ParametersKey, writable: true);
-        if (key?.GetValue(ValueName) is not null) key.DeleteValue(ValueName);
-    }
-
-    // --------------------------------------------------------------- status
 
     public sealed record Status(
         bool ServiceInstalled,
@@ -124,7 +164,7 @@ public static class SystemState
     {
         string? svcState = ServiceQuery.StateOf("kbdralt");
         bool installed = svcState is not null;
-        string state = svcState ?? "not installed";
+        string state = svcState ?? Loc.T("NotInstalled");
 
         string upper = "";
         bool registered = false, orderOk = false;
@@ -155,41 +195,20 @@ public static class SystemState
     /// Relaunches this app elevated, handing over a blob to write via a temp file.
     /// Returns false if the user dismissed the UAC prompt.
     /// </summary>
-    public static bool RelaunchElevatedAndApply(byte[]? blob, out string? error)
+    public static bool Write(string op, byte[]? blob, out string? error)
     {
         error = null;
-        try
-        {
-            string arg;
-            if (blob is null)
-            {
-                arg = "--reset-rules";
-            }
-            else
-            {
-                var tmp = Path.Combine(Path.GetTempPath(),
-                    $"kbdralt-rules-{Guid.NewGuid():N}.bin");
-                File.WriteAllBytes(tmp, blob);
-                arg = $"--apply-rules \"{tmp}\"";
-            }
-
-            var exe = Environment.ProcessPath
-                      ?? throw new InvalidOperationException("cannot determine our own path");
-
-            var psi = new ProcessStartInfo(exe, arg) { UseShellExecute = true, Verb = "runas" };
-            var p = Process.Start(psi);
-            p?.WaitForExit();
-            return p is { ExitCode: 0 };
-        }
-        catch (System.ComponentModel.Win32Exception)
-        {
-            error = "The elevation prompt was dismissed, so nothing was written.";
-            return false;
-        }
-        catch (Exception ex)
-        {
-            error = ex.Message;
-            return false;
-        }
+        try {
+            if (IsElevated()) { Apply(op, Target, blob); return true; }
+            var exe = Environment.ProcessPath ?? throw new InvalidOperationException(Loc.T("NoPath"));
+            var psi = new ProcessStartInfo(exe) { UseShellExecute = true, Verb = "runas" };
+            foreach (var arg in new[] { "--profile", op, Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(Target)),
+                                       blob is null ? "-" : Convert.ToBase64String(blob) })
+                psi.ArgumentList.Add(arg);
+            using var child = Process.Start(psi);
+            child?.WaitForExit();
+            if (child?.ExitCode != 0) throw new InvalidOperationException(Loc.T("WriteFailed"));
+            return true;
+        } catch (Exception ex) { error = ex.Message; return false; }
     }
 }
